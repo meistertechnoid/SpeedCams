@@ -25,8 +25,8 @@ static void poll() {
         char owner[24];
         sprintf(owner,"%d",int(getpid()));
         struct stat st;
-        const char *exe="/var/opt/SpeedCam/nbt-speedcamsd";
-        if(stat(exe,&st)) scdiag::log("daemon stat err=%d",errno);
+        const char *exe="/opt/speedcam/nbt-speedcamsd";
+        if(stat(exe,&st)) scdiag::log("daemon stat err=%d path=%s",errno,exe);
         else scdiag::log("daemon bytes=%ld mode=%o exec=%d",long(st.st_size),unsigned(st.st_mode&0777),access(exe,X_OK)==0);
         int fd=open("/dev/null",O_RDWR);
         int fds[]={fd,fd,fd};
@@ -38,7 +38,7 @@ static void poll() {
         sigemptyset(&inh.sigmask);
         char name[]="nbt-speedcamsd";
         char *args[]={name,owner,NULL};
-        int pid=fd<0?-1:spawn("/var/opt/SpeedCam/nbt-speedcamsd",3,fds,&inh,args,NULL);
+        int pid=fd<0?-1:spawn(exe,3,fds,&inh,args,NULL);
         int error=errno;
         if(fd>=0) close(fd);
         scdiag::log("spawn=%d err=%d",pid,pid<0?error:0);

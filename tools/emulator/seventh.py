@@ -186,12 +186,12 @@ def main():
                 else:
                     raise TimeoutError('No live counter model')
                 if args.gps:
-                    rt.mux.u.sendall(b'P=/opt/hmi/ID5/data/ro/Plugins/SpeedCam; D=/var/opt/SpeedCam; mkdir -p $D; cp $P/cameras.txt $D/; cp $P/nbt-speedcamsd $D/; chmod 755 $D/nbt-speedcamsd; ls -l $D\n')
+                    rt.mux.u.sendall(b'P=/opt/hmi/ID5/data/ro/Plugins/SpeedCam; D=/opt/speedcam; mkdir -p $D; cp $P/cameras.txt $D/; cp $P/nbt-speedcamsd $D/; chmod 755 $D/nbt-speedcamsd; ls -l $D\n')
                     if args.gps=='route':
-                        rt.mux.u.sendall(b'mkdir /var/opt/SpeedCam/umassTest\n')
+                        rt.mux.u.sendall(b'mkdir -p /var/opt/SpeedCam/umassTest\n')
                     time.sleep(18)
                     if args.gps=='most':
-                        rt.mux.u.sendall(b'/var/opt/SpeedCam/nbt-speedcamsd --check /var/opt/SpeedCam/cameras.txt && echo DB_check_ok >> /dev/shmem/SpeedCam.log\n')
+                        rt.mux.u.sendall(b'/opt/speedcam/nbt-speedcamsd --check /opt/speedcam/cameras.txt && echo DB_check_ok >> /dev/shmem/SpeedCam.log\n')
                 time.sleep(5)
                 if not args.control and not args.auto_test and not args.fallback_test:
                     rt.mux.u.sendall(b'cat /dev/shmem/SpeedCam.abi\n')
@@ -290,7 +290,7 @@ def main():
                 checks['daemon']='daemon started' in status and bool(re.search('gps state=[12]',status))
                 if args.gps=='route':
                     checks['route']=bool(re.search('gps state=2.*gps state=1.*gps state=2',status))
-                    checks['usb']=all(x in status for x in ('create version=0.6.0','spawn=-1','GPS rx=', 'daemon started'))
+                    checks['usb']=all(x in status for x in ('create version=0.6.1','spawn=-1','GPS rx=', 'daemon started'))
                     checks['car_gps']=all(x in status for x in ('mode=fallback receiver=-1','mode=3D receiver=1 sats=9 fixCode=3','mode=fallback receiver=3','rx=8 accepted=3'))
                     checks['compass']=bool(re.search(r'203=[1-9]\d* .*compass=\d+',status))
                     if args.menu_test:

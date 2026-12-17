@@ -1,0 +1,174 @@
+#!/bin/sh
+# SpeedCam 0.2.2 USB - QNX ARM
+set -eu
+hmi=/opt/hmi/ID5
+parent=$hmi/data/ro/Plugins
+target=$parent/SpeedCam
+store=/opt/speedcam-history
+action=${1:-check}
+    [ "$#" -le 1 ] || { echo "Use a single USB path and one action" >&2; exit 2; }
+    source=$(dirname "$0")
+    case "$action" in
+        rollback) token=$(cat "$target/.speedcam-release") || exit 1;;
+        install|uninstall)
+            seq=0
+            token=$(printf '%08x%08x' "$$" "$seq")
+            while [ -e "$store/$token" ] || [ -L "$store/$token" ]; do
+                seq=$((seq+1))
+                token=$(printf '%08x%08x' "$$" "$seq")
+            done;;
+        check|verify) token=0;;
+        *) echo "Use check, verify, install, rollback or uninstall" >&2; exit 2;;
+    esac
+case "$token" in ''|*[!0-9a-f]*) exit 2;; esac
+backup=$store/$token
+lock=/tmp/speedcam-install.lock
+files='libSpeedCam.so SpeedCam.xml SpeedCam.manifest SpeedCam_ALL_Images.zip SpeedCam_ALL_Texts.zip SpeedCam.pba'
+fail() { echo "STOP: $*" >&2; exit 1; }
+verify() {
+    [ ! -L "$1" ] && [ -f "$1" ] || fail "missing file $1"
+    line=$(cksum < "$1") || fail "cannot read $1"
+    set -- "$1" "$2" "$3" $line
+    [ "$4" = "$2" ] && [ "$5" = "$3" ] || fail "cksum $1: got $line, expected $2 $3"
+}
+payload() {
+@CHECKS@
+}
+owned() {
+    [ -d "$target" ] && [ ! -L "$target" ] && [ -f "$target/SpeedCam.manifest" ] &&
+      [ -f "$target/libSpeedCam.so" ] && grep -q '<name>SpeedCam</name>' "$target/SpeedCam.manifest" ||
+      fail "unrecognized SpeedCam folder"
+}
+# Recognise only the two supported payloads, including manual copies.
+known() {
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ ! -L "$entry" ] || fail "link $entry"
+        [ -e "$entry" ] || continue
+        [ -f "$entry" ] || fail "unexpected directory $entry"
+        case "${entry##*/}" in
+            .speedcam-release|libSpeedCam.so|SpeedCam.xml|SpeedCam.manifest|SpeedCam_ALL_Images.zip|SpeedCam_ALL_Texts.zip|SpeedCam.pba) ;;
+            *) fail "unexpected file $entry";;
+        esac
+    done
+    if [ -f "$1/SpeedCam.pba" ]; then
+        payload "$1"
+    else
+        verify "$1/libSpeedCam.so" 1589426058 12645
+        verify "$1/SpeedCam.xml" 2573851666 1217
+        verify "$1/SpeedCam.manifest" 1889154949 557
+        verify "$1/SpeedCam_ALL_Images.zip" 884213587 1006
+        verify "$1/SpeedCam_ALL_Texts.zip" 129209162 1448
+    fi
+}
+compatible() {
+    for item in bin/HmiMain3D lib/libAppFramework.A.so lib/libCoreFramework.A.so; do
+        [ -r "$hmi/$item" ] || fail "missing $item"
+    done
+    if [ -e "$target" ]; then
+        owned
+        known "$target"
+    fi
+    for m in "$parent"/*.manifest "$parent"/*/*.manifest; do
+        [ -f "$m" ] || continue
+        [ "$m" != "$target/SpeedCam.manifest" ] || continue
+        content=$(tr -d '[:space:]' < "$m") || fail "cannot read $m"
+        case "$content" in *'<id>211</id>'*|*'<name>SpeedCam</name>'*) fail "conflict in $m";; esac
+    done
+    echo "No manifest conflict found. Firmware compatibility unverified."
+}
+[ "$(uname -s)" = QNX ] || fail "requires QNX"
+case "$(uname -m)" in arm*|ARM*) ;; *) fail "requires ARM";; esac
+[ "$(id -u)" = 0 ] || fail "requires root"
+[ -d "$hmi/data/ro" ] || fail "missing HMI data directory"
+[ ! -L "$parent" ] || fail "unexpected Plugins link"
+if [ -e "$parent" ]; then
+    [ -d "$parent" ] && [ -r "$parent" ] && [ -x "$parent" ] || fail "inaccessible Plugins"
+fi
+[ ! -L "$target" ] && [ ! -L "$store" ] || fail "unexpected link"
+case "$action" in
+    check)
+        compatible
+        payload "$source"; echo "USB files OK"
+        exit 0;;
+    verify) owned; known "$target"; payload "$target"; echo "Installed files OK"; exit 0;;
+    install) compatible; payload "$source";;
+    rollback)
+        owned
+        known "$target"
+        [ ! -L "$backup" ] && [ ! -L "$backup/previous" ] && [ ! -L "$backup/removed" ] || fail "backup link"
+        if [ -d "$backup/previous" ]; then known "$backup/previous"; fi
+        [ -f "$backup/installed" ] || fail "unknown rollback token"
+        [ "$(cat "$target/.speedcam-release")" = "$token" ] || fail "not the active release"
+        payload "$target"
+        [ -d "$backup/previous" ] || [ -f "$backup/first" ] || fail "missing backup"
+        [ ! -e "$backup/removed" ] || fail "already rolled back";;
+    uninstall) owned; known "$target"; payload "$target"; [ -f "$target/.speedcam-release" ] || fail "not managed by SpeedCam installer";;
+    *) fail "unknown action";;
+esac
+umask 077
+mkdir "$lock" || fail "another installation or stale lock"
+rw=no
+restore=no
+finish() {
+    rc=$?
+    trap - 0 1 2 15
+    set +e
+    if [ "$restore" = yes ] && [ ! -e "$target" ]; then
+        mv "$restore_from" "$target" || { echo "Recover manually from $restore_from" >&2; rc=1; }
+    fi
+    if [ "$rw" = yes ]; then
+        sync
+        mount -ur /fs/sda0 || { echo "CHECK /fs/sda0: remount read-only failed" >&2; rc=1; }
+    fi
+    rmdir "$lock" || rc=1
+    if [ "$rc" = 0 ]; then echo "OK: $action"; fi
+    exit "$rc"
+}
+trap finish 0
+trap 'exit 1' 1 2 15
+mount -uw /fs/sda0
+rw=yes
+mkdir -p "$store"
+echo "Recovery directory: $backup"
+case "$action" in
+    install)
+        mkdir "$backup"
+        if [ ! -d "$parent" ]; then
+            mkdir "$parent"
+            chmod 755 "$parent"
+        fi
+        stage=$backup/new
+        mkdir "$stage"
+        chmod 755 "$stage"
+        for f in $files; do
+            cp "$source/$f" "$stage/$f"
+            chmod 644 "$stage/$f"
+        done
+        chmod 755 "$stage/libSpeedCam.so"
+        echo "$token" > "$stage/.speedcam-release"
+        payload "$stage"
+        if [ -d "$target" ]; then
+            owned
+            restore_from=$backup/previous
+            restore=yes
+            mv "$target" "$restore_from"
+        else
+            : > "$backup/first"
+        fi
+        : > "$backup/installed"
+        mv "$stage" "$target"
+        restore=no
+        ;;
+    rollback)
+        restore_from=$backup/removed
+        restore=yes
+        mv "$target" "$restore_from"
+        if [ -d "$backup/previous" ]; then mv "$backup/previous" "$target"; fi
+        restore=no
+        ;;
+    uninstall)
+        mkdir "$backup"
+        mv "$target" "$backup/removed"
+        ;;
+esac
+echo "SpeedCam $action staged. Check exit code. No reboot requested."

@@ -127,7 +127,7 @@ int main(int argc,char **argv) {
     int lastError=-1;
     unsigned config=~0u;
     int owner=argc==2?atoi(argv[1]):0;
-    scdiag::log("daemon 0.6.0 owner=%d uid=%d",owner,int(getuid()));
+    scdiag::log("daemon 0.6.1 owner=%d uid=%d",owner,int(getuid()));
     if(owner<=1 || !name_attach(NULL,"nbt-speedcamsd",0)) {
         scdiag::log("daemon attach failed err=%d",errno);return 1;
     }
@@ -191,10 +191,10 @@ int main(int argc,char **argv) {
         }
         if(i%5==0) {
             unsigned start=scdiag::now();
-            bool loaded=db.reload("/var/opt/SpeedCam/cameras.txt",true);
+            bool loaded=db.reload("/opt/speedcam/cameras.txt",true);
             if(loaded || db.error()!=lastError) {
                 lastError=db.error();
-                scdiag::log("DB count=%u error=%d ms=%u",unsigned(db.records().size()),lastError,scdiag::now()-start);
+                scdiag::log("DB count=%u error=%d ms=%u path=/opt/speedcam/cameras.txt",unsigned(db.records().size()),lastError,scdiag::now()-start);
             }
             if(loaded) {tracker=Tracker();last=Alert();warning=false;}
         }

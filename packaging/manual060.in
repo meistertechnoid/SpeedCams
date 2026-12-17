@@ -1,0 +1,77 @@
+# SpeedCam 0.6.0 · чистая установка с USB и откат
+
+Для уже установленной 0.5.0-r4 используйте UPDATE-0.6.0.md. Эти команды рассчитаны на первую установку. Выполняйте по SSH от root на стоянке при стабильном питании. Распакуйте внешний ZIP на USB, внутренние ZIP ресурсов оставьте целыми. Сначала проверьте mount и ls /mnt. Замените U на каталог с файлами. Раздел /fs/sda0 исходно должен быть доступен только для чтения. При ошибке остановитесь и верните режим чтения командой mount -ur /fs/sda0, если открывали запись.
+
+~~~sh
+U=/mnt/umass01200t7
+P=/opt/hmi/ID5/data/ro/Plugins/SpeedCam
+D=/var/opt/SpeedCam
+B=/opt/speedcam-backup/install-060
+ls -la "$U"
+ls -ld "$P" "$D" "$B" /var/opt/SpeedCam-060-disabled
+~~~
+
+Продолжайте только если все четыре пути последней команды отсутствуют, включая символические ссылки. Штатные каталоги Plugins и /var/opt должны существовать.
+
+~~~sh
+mkdir "$D"
+cp "$U/nbt-speedcamsd" "$D/"
+cp "$U/database/cameras.txt" "$D/"
+chmod 755 "$D/nbt-speedcamsd"
+chmod 644 "$D/cameras.txt"
+"$D/nbt-speedcamsd" --check "$D/cameras.txt"
+echo $?
+~~~
+
+Только при коде 0 продолжайте.
+
+~~~sh
+mount -uw /fs/sda0
+mkdir -p /opt/speedcam-backup
+mkdir "$B"
+mkdir "$B/new"
+cd "$B/new"
+cp "$U/libSpeedCam.so" .
+cp "$U/SpeedCam.manifest" .
+cp "$U/SpeedCam.xml" .
+cp "$U/SpeedCam.pba" .
+cp "$U/SpeedCam_ALL_Images.zip" .
+cp "$U/SpeedCam_ALL_Texts.zip" .
+chmod 755 . libSpeedCam.so
+chmod 644 SpeedCam.manifest SpeedCam.xml SpeedCam.pba SpeedCam_ALL_Images.zip SpeedCam_ALL_Texts.zip
+cksum libSpeedCam.so SpeedCam.xml SpeedCam.manifest SpeedCam_ALL_Images.zip SpeedCam_ALL_Texts.zip SpeedCam.pba "$D/nbt-speedcamsd" "$D/cameras.txt"
+~~~
+
+Сверьте контрольные суммы и размеры.
+
+~~~text
+@CHECKS@
+~~~
+
+~~~sh
+cd /
+test ! -e "$P" && mv "$B/new" "$P"
+sync
+mount -ur /fs/sda0
+mount
+~~~
+
+Проверьте режим чтения и перезапустите NBT штатным способом.
+
+## Откат чистой установки
+
+Заново задайте P, D и B из первого блока. Убедитесь в отсутствии B/disabled и /var/opt/SpeedCam-060-disabled. Сначала отключите плагин.
+
+~~~sh
+mount -uw /fs/sda0
+mv "$P" "$B/disabled"
+sync
+mount -ur /fs/sda0
+~~~
+
+Перезапустите NBT, снова задайте D и убедитесь через pidin ar, что nbt-speedcamsd остановлен. Сохраните данные отдельно.
+
+~~~sh
+mv "$D" /var/opt/SpeedCam-060-disabled
+sync
+~~~

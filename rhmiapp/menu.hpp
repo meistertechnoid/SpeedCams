@@ -77,7 +77,7 @@ static void start() {
     output.load(); syncDisplay(); line(215,"Тесты только на стоянке");
     line(207,"База не подключена");
     line(208,"Обнаружение камер отключено");
-    line(212,"SpeedCam 0.6.0");
+    line(212,"SpeedCam 0.6.1");
     line(213,"ID6 Light   /   GPS MOST");
     line(209,"Лог   /dev/shmem/SpeedCam.log");
 #else

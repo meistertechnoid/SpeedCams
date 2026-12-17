@@ -312,7 +312,7 @@ static void finalize(PluginApp *self) {
 static PluginApp *create(IDispatcher &d, const char *name, const Bundle &p,
                          const Bundle &c) {
 #ifdef SC_LIVE
-  scdiag::log("create version=0.6.0 uid=%d",int(getuid()));
+  scdiag::log("create version=0.6.1 uid=%d",int(getuid()));
 #else
   scdiag::log("create version=0.3.0");
 #endif
