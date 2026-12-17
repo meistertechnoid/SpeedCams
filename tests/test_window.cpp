@@ -4,8 +4,8 @@
 #include <string>
 #include <vector>
 static unsigned pixel[104][480];
-static bool busy=false;
 static std::string order;
+static std::string surfaces="256 1280 1281 1282";
 static int posts;
 static int lmCommands;
 static std::vector<std::vector<std::string>> commands;
@@ -40,7 +40,7 @@ bool lmCapture(const char* const* args, char* out, size_t n) {
     if(n) out[0]=0;
     std::string cmd;
     for(int i=1; args[i]; ++i){ if(i>1) cmd+=" "; cmd+=args[i]; }
-    if(cmd=="get surfaces") { snprintf(out,n,"256 1280 %s",busy?"1380":""); return true; }
+    if(cmd=="get surfaces") { snprintf(out,n,"%s\n",surfaces.c_str()); return true; }
     if(cmd=="get layer 0x80000000") {
         snprintf(out,n,"destination region: x=0, y=0, w=1280, h=480\nsurface render order:%s\n",order.c_str());
         return true;
@@ -50,7 +50,7 @@ bool lmCapture(const char* const* args, char* out, size_t n) {
     }
     return false;
 }
-} // namespace display
+}
 int screen_create_context(void **c,int){*c=pixel;return 0;}
 int screen_destroy_context(void*){return 0;}
 int screen_create_window_type(void **w,void*,int){*w=pixel;return 0;}
@@ -71,29 +71,77 @@ int main(){
     display::Alert a;a.type=1;a.metres=350;a.limit=60;
     display::Raster r=display::pill(a,83,true,s);
     display::Window w;
-    const char *cases[]={" 256(0x100),"," 1280(0x500),"," 1281(0x501), 1280(0x500),"};
-    for(auto line:cases){
-        order=line; busy=true;
-        assert(!w.show(r,s) && order==line);
-        busy=false;
-        assert(w.show(r,s) && order.find("1380")!=std::string::npos);
+    struct Case { const char *line; const char *own; };
+    const Case cases[]={
+        {" 256(0x100),","0x564,0x100"},
+        {" 1280(0x500),","0x564,0x500"},
+        {" 1282(0x502),","0x564,0x502"},
+        {" 1281(0x501), 1280(0x500),","0x501,0x564,0x500"},
+        {" 1281(0x501), 1282(0x502),","0x501,0x564,0x502"},
+    };
+    for(const auto& c: cases){
+        order=c.line;
+        surfaces="256 1280 1281 1282";
+        assert(w.show(r,s));
+        assert(order==display::orderFromLayout(c.own));
         assert(pixel[51][110]==0xff23aeff);
-        w.close();assert(order==line);
+        w.close();
+        assert(order==c.line);
         commands.clear();
         assert(w.show(r,s));
         bool source=false,dest=false,vis=false;
-        for(const auto& c: commands) {
-            if(c.size()>=10 && c[2]=="surface" && c[4]=="source" && c[8]=="480" && c[9]=="104") source=true;
-            if(c.size()>=10 && c[2]=="surface" && c[4]=="destination" && c[8]=="480" && c[9]=="104") dest=true;
-            if(c.size()>=6 && c[2]=="surface" && c[4]=="visibility" && c[5]=="1") vis=true;
+        for(const auto& cmd: commands) {
+            if(cmd.size()>=10 && cmd[2]=="surface" && cmd[4]=="source" && cmd[8]=="480" && cmd[9]=="104") source=true;
+            if(cmd.size()>=10 && cmd[2]=="surface" && cmd[4]=="destination" && cmd[8]=="480" && cmd[9]=="104") dest=true;
+            if(cmd.size()>=6 && cmd[2]=="surface" && cmd[4]=="visibility" && cmd[5]=="1") vis=true;
         }
         assert(source && dest && vis);
-        w.close();assert(order==line);
+        w.close();
+        assert(order==c.line);
         // A close after a failed order restore must still not leave the window alive.
         order=" 100(0x64),";
-        assert(!w.show(r,s));
+        assert(!w.show(r,s) && w.lastReason()==scdiag::CID_UNKNOWN_ORDER);
+        w.close();
     }
-    assert(posts==12);
+    // A foreign app changes the order while shown: close must not restore over it.
+    order=" 1281(0x501), 1282(0x502),";
+    surfaces="1281 1282";
+    assert(w.show(r,s));
+    const char *foreign=" 1281(0x501), 1283(0x503), 1282(0x502),";
+    order=foreign;
+    w.close();
+    assert(order==foreign);
+
+    // Occupied ID and missing surfaces are reported separately and leave the order untouched.
+    order=" 1281(0x501), 1282(0x502),";
+    surfaces="1281 1282 1380";
+    assert(!w.show(r,s) && w.lastReason()==scdiag::CID_ID_OCCUPIED);
+    assert(order==" 1281(0x501), 1282(0x502),");
+    surfaces="1281";
+    assert(!w.show(r,s) && w.lastReason()==scdiag::CID_SURFACE_MISSING);
+    int ids[4]={0,0,0,0}; unsigned count=0;
+    w.lastOrder(ids,count);
+    assert(count==2 && ids[0]==1281 && ids[1]==1282);
+    // Unknown order reports its observed IDs for diagnostics.
+    order=" 1281(0x501), 1283(0x503), 1282(0x502),";
+    surfaces="1281 1282 1283";
+    assert(!w.show(r,s) && w.lastReason()==scdiag::CID_UNKNOWN_ORDER);
+    w.lastOrder(ids,count);
+    assert(count==3 && ids[1]==1283);
+
+    // Another app changes the order while shown; once the new known order is visible, the next update reopens.
+    order=" 1281(0x501), 1280(0x500),";
+    surfaces="1280 1281 1282";
+    assert(w.show(r,s));
+    const char *changed=" 1281(0x501), 1282(0x502),";
+    order=changed;
+    assert(!w.show(r,s) && w.lastReason()==scdiag::CID_ORDER);
+    assert(order==changed);
+    assert(w.show(r,s));
+    assert(order==display::orderFromLayout("0x501,0x564,0x502"));
+    w.close();
+    assert(order==changed);
+
     using namespace display;
     Drive d;
     assert(!d.parked() && !d.forward(1));

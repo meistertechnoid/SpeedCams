@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Pure parsers for LayerManagerControl text output (host-tested in tests/test_lm_geometry.cpp).
 #pragma once
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -73,7 +74,9 @@ inline int lmParseRenderOrder(const char* dump, int* ids, int max) {
         if (!*p || *p == '\n' || *p == '\r') break;
         if (n >= max) return -1;
         char* end = 0;
-        long v = strtol(p, &end, 10);
+        int base = 10;
+        if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) base = 16;
+        long v = strtol(p, &end, base);
         if (end == p || v < 0 || v > 0x7fffffffL) return -1;
         p = end;
         if (*p == '(') {
@@ -122,6 +125,100 @@ inline long long lmNativeSurfaceId(const char* info) {
     char* end = 0;
     long long v = strtoll(k + 15, &end, 10);
     return end == k + 15 ? -1 : v;
+}
+
+struct LmOrderPlan {
+    int base[2], baseCount;
+    int own[3], ownCount;
+    int surfaces[2], surfaceCount;
+    LmOrderPlan() : baseCount(0), ownCount(0), surfaceCount(0) {
+        base[0] = base[1] = 0;
+        own[0] = own[1] = own[2] = 0;
+        surfaces[0] = surfaces[1] = 0;
+    }
+};
+
+inline bool lmOrderSame(const int* a, int an, const int* b, int bn) {
+    if (!a || !b || an != bn) return false;
+    for (int i = 0; i < an; ++i)
+        if (a[i] != b[i]) return false;
+    return true;
+}
+
+// Accepts only the known stable orders:
+//   256, 1280, 1282, 1281+1280, 1281+1282.
+// own=false parses the order before SpeedCam inserts 1380; own=true parses the order with 1380.
+inline bool lmPlanOrder(const int* ids, int n, bool own, LmOrderPlan& out) {
+    out = LmOrderPlan();
+    if (!ids || n < 1 || n > 3) return false;
+    if (!own) {
+        if (n == 1 && (ids[0] == 256 || ids[0] == 1280 || ids[0] == 1282)) {
+            out.baseCount = 1;
+            out.base[0] = ids[0];
+            out.ownCount = 2;
+            out.own[0] = 1380;
+            out.own[1] = ids[0];
+            out.surfaceCount = 1;
+            out.surfaces[0] = ids[0];
+            return true;
+        }
+        if (n == 2 && ids[0] == 1281 && (ids[1] == 1280 || ids[1] == 1282)) {
+            out.baseCount = 2;
+            out.base[0] = 1281;
+            out.base[1] = ids[1];
+            out.ownCount = 3;
+            out.own[0] = 1281;
+            out.own[1] = 1380;
+            out.own[2] = ids[1];
+            out.surfaceCount = 2;
+            out.surfaces[0] = 1281;
+            out.surfaces[1] = ids[1];
+            return true;
+        }
+        return false;
+    }
+    if (n == 2 && ids[0] == 1380 && (ids[1] == 256 || ids[1] == 1280 || ids[1] == 1282)) {
+        out.baseCount = 1;
+        out.base[0] = ids[1];
+        out.ownCount = 2;
+        out.own[0] = 1380;
+        out.own[1] = ids[1];
+        out.surfaceCount = 1;
+        out.surfaces[0] = ids[1];
+        return true;
+    }
+    if (n == 3 && ids[0] == 1281 && ids[1] == 1380 && (ids[2] == 1280 || ids[2] == 1282)) {
+        out.baseCount = 2;
+        out.base[0] = 1281;
+        out.base[1] = ids[2];
+        out.ownCount = 3;
+        out.own[0] = 1281;
+        out.own[1] = 1380;
+        out.own[2] = ids[2];
+        out.surfaceCount = 2;
+        out.surfaces[0] = 1281;
+        out.surfaces[1] = ids[2];
+        return true;
+    }
+    return false;
+}
+
+inline bool lmFormatOrder(const int* ids, int n, char* out, size_t size) {
+    if (!ids || n <= 0 || !out || size < 4) return false;
+    out[0] = 0;
+    size_t used = 0;
+    for (int i = 0; i < n; ++i) {
+        char token[24];
+        int len = snprintf(token, sizeof(token), "%s0x%x", i ? "," : "", (unsigned)ids[i]);
+        if (len <= 0 || used + (size_t)len >= size) {
+            out[0] = 0;
+            return false;
+        }
+        memcpy(out + used, token, (size_t)len);
+        used += (size_t)len;
+        out[used] = 0;
+    }
+    return true;
 }
 
 } // namespace display

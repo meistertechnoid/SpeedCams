@@ -73,7 +73,11 @@ class Window {
     void *lib;
     screen_context_t ctx;
     screen_window_t win;
-    int geometry,base;
+    int geometry;
+    LmOrderPlan base;
+    unsigned reason;
+    int observed[4];
+    unsigned observedCount;
     void *buffers[2];
 #define DECL(f) __typeof__(&::f) f;
     SC_SCREEN(DECL)
@@ -121,38 +125,38 @@ class Window {
         }
         return !screen_post_window(win,buf,1,rect,0);
     }
-    static const char *layout(int id,bool own) {
-        if(id==1281) return own?"0x501,0x564,0x500":"0x501,0x500";
-        if(id==1280) return own?"0x564,0x500":"0x500";
-        return own?"0x564,0x100":"0x100";
+    void rememberOrder(const int* ids,int n) {
+        observedCount=(ids && n>0 && n<=4)?(unsigned)n:0;
+        for(unsigned i=0;i<observedCount;i++) observed[i]=ids[i];
     }
-    // Preserve the AA volume surface in front. Decline all unrecognised orders.
-    static int order(bool own) {
+    bool readOrder(bool own,LmOrderPlan& plan) {
         const char* args[]={kLayerManager,"get","layer","0x80000000",NULL};
         char dump[8192]={0};
-        if(!lmCapture(args,dump,sizeof(dump))) return 0;
+        if(!lmCapture(args,dump,sizeof(dump))) {observedCount=0;return false;}
         int ids[4]={};
         int n=lmParseRenderOrder(dump,ids,4);
-        if(n<0) return 0;
-        if(n==1+int(own) && (!own || ids[0]==1380)) {
-            int v=ids[n-1];return v==256 || v==1280?v:0;
-        }
-        return n==2+int(own) && ids[0]==1281 && (!own || ids[1]==1380) && ids[n-1]==1280?1281:0;
+        if(n<0) {observedCount=0;return false;}
+        rememberOrder(ids,n);
+        return lmPlanOrder(ids,n,own,plan);
     }
+    // Preserve the AA volume surface above SpeedCam and decline unrecognised orders.
     bool open(const Settings &s) {
-        int under=order(false);
-        if(!under) {scdiag::log("CID unknown layer order");return false;}
+        LmOrderPlan cur;
+        if(!readOrder(false,cur)) {reason=scdiag::CID_UNKNOWN_ORDER;return false;}
         const char* getSurfaces[]={kLayerManager,"get","surfaces",NULL};
         char surfaces[8192]={0};
-        if(!lmCapture(getSurfaces,surfaces,sizeof(surfaces)) ||
-           lmHasSurfaceId(surfaces,1380) || lmHasSurfaceId(surfaces,0x564) ||
-           !lmHasSurfaceId(surfaces,under==256?256:1280)) return false;
+        if(!lmCapture(getSurfaces,surfaces,sizeof(surfaces))) {reason=scdiag::CID_SCREEN;return false;}
+        for(int i=0;i<cur.surfaceCount;i++)
+            if(!lmHasSurfaceId(surfaces,cur.surfaces[i])) {reason=scdiag::CID_SURFACE_MISSING;return false;}
+        if(lmHasSurfaceId(surfaces,1380) || lmHasSurfaceId(surfaces,0x564)) {reason=scdiag::CID_ID_OCCUPIED;return false;}
         const char* getLayer[]={kLayerManager,"get","layer","0x80000000",NULL};
         char dump[8192]={0};
-        if(!lmCapture(getLayer,dump,sizeof(dump))) return false;
+        if(!lmCapture(getLayer,dump,sizeof(dump))) {reason=scdiag::CID_SCREEN;return false;}
         LmGeometry geom=lmParseSurface(dump);
         int width=geom.dst.valid?geom.dst.w:0,height=geom.dst.valid?geom.dst.h:0;
-        if(width<640 || width>4096 || height<240 || height>2160 || !init() || !post(NULL)) return false;
+        if(width<640 || width>4096 || height<240 || height>2160 || !init() || !post(NULL)) {
+            reason=scdiag::CID_SCREEN;return false;
+        }
         const int sizes[]={480,384,576};
         int w=sizes[s.v[Size]]*width/1280,h=w*104/480;
         char xs[16],ys[16],ws[16],hs[16];
@@ -161,35 +165,64 @@ class Window {
         const char* setSource[]={kLayerManager,"set","surface","1380","source","region","0","0","480","104",NULL};
         const char* setDest[]={kLayerManager,"set","surface","1380","destination","region",xs,ys,ws,hs,NULL};
         const char* setVisible[]={kLayerManager,"set","surface","1380","visibility","1",NULL};
-        if(lmCommand(setSource) || lmCommand(setDest) || lmCommand(setVisible)) return false;
+        if(lmCommand(setSource) || lmCommand(setDest) || lmCommand(setVisible)) {reason=scdiag::CID_SCREEN;return false;}
         usleep(100000);
         const char* getSurface[]={kLayerManager,"get","surface","1380",NULL};
         char info[8192]={0};
-        if(!lmCapture(getSurface,info,sizeof(info))) return false;
+        if(!lmCapture(getSurface,info,sizeof(info))) {reason=scdiag::CID_SCREEN;return false;}
         long long id=lmNativeSurfaceId(info);
-        if(id<=0 || id==4294967295LL) return false;
-        const char* setOrder[]={kLayerManager,"set","layer","0x80000000","render","order",layout(under,true),NULL};
-        if(lmCommand(setOrder) || order(true)!=under) return false;
-        base=under;
+        if(id<=0 || id==4294967295LL) {reason=scdiag::CID_SCREEN;return false;}
+        char ownOrder[64]={0};
+        if(!lmFormatOrder(cur.own,cur.ownCount,ownOrder,sizeof(ownOrder))) {reason=scdiag::CID_ORDER;return false;}
+        const char* setOrder[]={kLayerManager,"set","layer","0x80000000","render","order",ownOrder,NULL};
+        if(lmCommand(setOrder)) {reason=scdiag::CID_ORDER;return false;}
+        LmOrderPlan verify;
+        if(!readOrder(true,verify) || !lmOrderSame(verify.own,verify.ownCount,cur.own,cur.ownCount)) {
+            reason=scdiag::CID_ORDER;return false;
+        }
+        base=cur;
+        rememberOrder(cur.own,cur.ownCount);
+        reason=scdiag::CID_NONE;
         return true;
     }
 public:
-    Window():lib(0),ctx(0),win(0),geometry(-1),base(0){}
+    Window():lib(0),ctx(0),win(0),geometry(-1),reason(scdiag::CID_HIDDEN),observedCount(0){
+        for(unsigned i=0;i<4;i++) observed[i]=0;
+    }
+    unsigned lastReason() const {return reason;}
+    void lastOrder(int* out,unsigned& count) const {
+        count=observedCount;
+        if(!out) return;
+        for(unsigned i=0;i<observedCount;i++) out[i]=observed[i];
+    }
     void close() {
-        if(base && order(true)==base) {
-            const char* restore[]={kLayerManager,"set","layer","0x80000000","render","order",layout(base,false),NULL};
-            lmCommand(restore);
+        if(base.baseCount) {
+            LmOrderPlan now;
+            if(readOrder(true,now) && lmOrderSame(now.own,now.ownCount,base.own,base.ownCount)) {
+                char restore[64]={0};
+                if(lmFormatOrder(base.base,base.baseCount,restore,sizeof(restore))) {
+                    const char* args[]={kLayerManager,"set","layer","0x80000000","render","order",restore,NULL};
+                    if(!lmCommand(args)) rememberOrder(base.base,base.baseCount);
+                }
+            }
         }
         if(win) screen_destroy_window(win);
         if(ctx) screen_destroy_context(ctx);
-        ctx=win=0;base=0;geometry=-1;
+        ctx=win=0;base=LmOrderPlan();geometry=-1;
     }
     bool show(const Raster &p,const Settings &s) {
         int key=s.v[Size]*2+s.v[Bottom];
         if(win && key!=geometry) close();
         geometry=key;
         if(!win && !open(s)) {close();return false;}
-        if(order(true)!=base || !post(&p)) {close();return false;}
+        LmOrderPlan now;
+        if(!readOrder(true,now) || !lmOrderSame(now.own,now.ownCount,base.own,base.ownCount)) {
+            reason=scdiag::CID_ORDER;
+            close();
+            return false;
+        }
+        if(!post(&p)) {reason=scdiag::CID_POST;close();return false;}
+        reason=scdiag::CID_SHOWN;
         return true;
     }
 };
@@ -204,11 +237,30 @@ class Worker {
     int speed;
     bool warning;
     Settings options;
+    int diagResult;
+    unsigned diagReason;
+    int diagOrder[4];
+    unsigned diagOrderCount;
+    static void formatOrder(const int* ids,unsigned n,char* out,size_t size) {
+        if(!out || !size) return;
+        out[0]=0;
+        size_t used=0;
+        for(unsigned i=0;i<n && i<4;i++) {
+            char tok[16];
+            int len=snprintf(tok,sizeof(tok),"%s%d",i?",":"",ids[i]);
+            if(len<=0 || used+(size_t)len>=size) break;
+            memcpy(out+used,tok,(size_t)len);
+            used+=(size_t)len;
+            out[used]=0;
+        }
+    }
     static void *run(void *arg) {
         Worker &w=*static_cast<Worker*>(arg);
         Window window;
         unsigned seen=0;
-        int previous=0;
+        int previousResult=0;
+        unsigned previousReason=scdiag::CID_HIDDEN;
+        bool first=true;
         for(;;) {
             pthread_mutex_lock(&w.lock);
             while(!w.quit && seen==w.serial) pthread_cond_wait(&w.wake,&w.lock);
@@ -222,17 +274,46 @@ class Worker {
             unsigned now=w.stamp;
             pthread_mutex_unlock(&w.lock);
             int result=0;
-            if(on && scdiag::now()-now<1800) result=window.show(pill(a,kmh,over,opts),opts)?1:-1;
-            else window.close();
-            if(result!=previous) scdiag::log("CID result=%d",result);
-            previous=result;
+            unsigned reason=scdiag::CID_HIDDEN;
+            if(on && scdiag::now()-now<1800) {
+                result=window.show(pill(a,kmh,over,opts),opts)?1:-1;
+                reason=result==1?scdiag::CID_SHOWN:window.lastReason();
+            } else {
+                window.close();
+                reason=scdiag::CID_HIDDEN;
+            }
+            int order[4]={0,0,0,0};
+            unsigned orderCount=0;
+            window.lastOrder(order,orderCount);
+            pthread_mutex_lock(&w.lock);
+            w.diagResult=result;
+            w.diagReason=reason;
+            w.diagOrderCount=orderCount;
+            for(unsigned i=0;i<orderCount;i++) w.diagOrder[i]=order[i];
+            pthread_mutex_unlock(&w.lock);
+            if(first || result!=previousResult || reason!=previousReason) {
+                char text[48]={0};
+                formatOrder(order,orderCount,text,sizeof(text));
+                scdiag::log("CID result=%d reason=%s order=%s",result,scdiag::cidReasonName(reason),text);
+                previousResult=result;
+                previousReason=reason;
+                first=false;
+            }
         }
         window.close();
         return NULL;
     }
 public:
-    Worker():started(false),quit(false),show(false),stamp(0),serial(0),speed(0),warning(false) {
+    Worker():started(false),quit(false),show(false),stamp(0),serial(0),speed(0),warning(false),
+             diagResult(0),diagReason(scdiag::CID_HIDDEN),diagOrderCount(0) {
+        for(unsigned i=0;i<4;i++) diagOrder[i]=0;
         pthread_mutex_init(&lock,NULL);pthread_cond_init(&wake,NULL);
+    }
+    void diagnostics(int& result,unsigned& reason,int* order,unsigned& count) {
+        pthread_mutex_lock(&lock);
+        result=diagResult;reason=diagReason;count=diagOrderCount;
+        if(order) for(unsigned i=0;i<count;i++) order[i]=diagOrder[i];
+        pthread_mutex_unlock(&lock);
     }
     ~Worker() {close();}
     void push(bool want,const Alert &a,int kmh,bool over,const Settings &o) {
