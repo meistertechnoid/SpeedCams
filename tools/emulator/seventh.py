@@ -290,7 +290,7 @@ def main():
                 checks['daemon']='daemon started' in status and bool(re.search('gps state=[12]',status))
                 if args.gps=='route':
                     checks['route']=bool(re.search('gps state=2.*gps state=1.*gps state=2',status))
-                    checks['usb']=all(x in status for x in ('create version=0.6.1','spawn=-1','GPS rx=', 'daemon started'))
+                    checks['usb']=all(x in status for x in ('create version=0.6.2','spawn=-1','GPS rx=', 'daemon started'))
                     checks['car_gps']=all(x in status for x in ('mode=fallback receiver=-1','mode=3D receiver=1 sats=9 fixCode=3','mode=fallback receiver=3','rx=8 accepted=3'))
                     checks['compass']=bool(re.search(r'203=[1-9]\d* .*compass=\d+',status))
                     if args.menu_test:

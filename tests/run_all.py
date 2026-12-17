@@ -89,6 +89,7 @@ def main():
         ('test_rhmi_menu.py', []),
         ('test_car_sim.py', []),
         ('check_thresholds.py', []),
+        ('check_paths.py', []),
         ('check_usb_r3_mingw.py', []),
     ]
     for script, args in py_tests:
