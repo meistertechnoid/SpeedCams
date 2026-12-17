@@ -23,6 +23,44 @@ int main() {
     assert(core.status()==kNavActive);
     assert(!core.claim(6) && core.claim(5005));
     assert(core.status()==kReady);
+
+    // Two-sender model (for example nbt-aad and SpeedCam on 82/00): only explicitly freed areas are borrowed.
+    for (int area = 0; area < 4; ++area) {
+        Core c(cfg);
+        c.setLink(true, 0x2006, 0);
+        c.setHost(0x102, 0);
+        nbt::most::View nav = {};
+        nav.fblock = kFBlock; nav.inst = kInst; nav.src = 0x2021; nav.dst = 0x102;
+        uint8_t frame[] = {0, 0x17, 1};
+        nav.fkt = kSetVisibility; nav.op = nbt::most::kOpStartResultAck; nav.data = frame; nav.len = 3;
+        c.onMessage(nav, 1);
+        assert(c.status() == kNavActive);
+        const uint8_t handles[4][3] = {{0x18, 0x19, 0}, {0x1a, 0, 0}, {0x1f, 0x20, 0}, {0x23, 0x24, 0}};
+        for (int j = 0; j < 3 && handles[area][j]; ++j) {
+            uint8_t hide[] = {0, handles[area][j], 0};
+            nav.data = hide; nav.len = 3;
+            c.onMessage(nav, 2 + j);
+        }
+        const unsigned bit = 1u << area;
+        assert(c.borrow(15, 10) == bit);
+        // The other sender resumes drawing in one of its handles: immediate yield of every borrowed field.
+        uint8_t resume[] = {0, handles[area][0], 1};
+        nav.data = resume; nav.len = 3;
+        c.onMessage(nav, 20);
+        assert(c.borrow(15, 21) == 0);
+        assert(c.status() == kNavActive);
+        Batch blocked("blocked"); visible(blocked, 0x1f, true);
+        assert(c.submit(blocked, 22) == kNotReady);
+        // Continuous traffic keeps priority off; a quiet pause lets the explicit claim take over.
+        uint8_t keep[] = {0, 0x17, 1};
+        nav.data = keep; nav.len = 3;
+        for (uint32_t t = 1000; t <= 5000; t += 1000) {
+            c.onMessage(nav, t);
+            assert(!c.claim(t + 4999));
+        }
+        assert(c.claim(10001));
+        assert(c.status() == kReady);
+    }
     unsigned maxCalls=0,maxBitmap=0;
     for(int type=1;type<=5;type++) for(int limit=0;limit<=150;limit+=5) {
         Alert a;

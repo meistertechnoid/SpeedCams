@@ -62,6 +62,12 @@ struct Outputs {
         s.type=a.type;s.limit=a.limit;s.id=a.id;s.metres=a.metres;
         int bits=a.active()?mask(o,prefs::get(4)!=0,test,s.warning):0;
         cluster.update(a,bits,test==Take || o.v[Priority]);
+        ClusterDiag cd=cluster.diagnostics();
+        s.cwbState=cd.state;s.cwbWanted=cd.wanted;s.cwbMask=cd.mask;s.cwbPriority=cd.priority;
+        s.cwbShared=cd.shared;s.cwbBorrowed=cd.borrowed;s.cwbResult=cd.result;
+        s.cwbFree=cd.freeMask;s.cwbOccupied=cd.occupied;s.cwbUnknown=cd.unknown;
+        s.cwbBatches=cd.batchesDone;s.cwbAnswers=cd.answers;s.cwbErrors=cd.errors;
+        s.cwbTimeouts=cd.timeouts;s.cwbRefused=cd.refused;
         bool want=test?(test==Joint || test>=Normal):
             (a.active() && o.v[Overlay] && (o.v[Everywhere] || s.warning) && d.forward(now) && s.linkUp);
 #ifndef SC_ROUTE_TEST
@@ -89,8 +95,16 @@ struct Outputs {
             }
         }
         if(lastShown!=shown) {scdiag::log("CID result=%d",shown);lastShown=shown;}
+        s.cidResult=shown?shown:0;s.cidReason=shown?scdiag::CID_SHOWN:scdiag::CID_HIDDEN;
+        s.cidOrderCount=0;s.cidBlock=0;s.cidBlockContext=0;
 #else
         window.push(want,a,s.kmh,s.warning,o);
+        int cidResult=0;unsigned cidReason=scdiag::CID_HIDDEN,cidOrderCount=0;int cidOrder[4]={0,0,0,0};
+        window.diagnostics(cidResult,cidReason,cidOrder,cidOrderCount);
+        s.cidResult=cidResult;s.cidReason=cidReason;s.cidOrderCount=cidOrderCount;
+        for(unsigned i=0;i<cidOrderCount && i<3;i++) s.cidOrder[i]=(unsigned)cidOrder[i];
+        s.cidBlock=(unsigned)block;s.cidBlockContext=(unsigned)blockContext;
+        if(block) {s.cidResult=0;s.cidReason=scdiag::CID_BLOCKED;}
 #endif
     }
     void close() {window.close();cluster.close();}

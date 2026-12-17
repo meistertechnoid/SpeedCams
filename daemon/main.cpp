@@ -19,6 +19,7 @@ static void terminateDaemon(int) {stopping=1;}
 // Only the MOST thread writes these two fields. CarGps calls primary before camera.
 static bool primary;
 static int rawHdop;
+static int lastRejectHdop=-2,lastRejectFix=-2,lastRejectReason=-1;
 static void observe(const most::View& m,most::MsgClass c,void*) {
     if(c!=most::kNormal || m.op!=most::kOpStatus) return;
     if(m.fblock==5 && m.inst==0 && m.len>0) {
@@ -37,12 +38,38 @@ static void observe(const most::View& m,most::MsgClass c,void*) {
         car::CarFix f={};
         bool decoded=car::decodeCarGps(m.data,m.len,f);
         rawHdop=decoded && f.ext?f.hdop:-1;
+        int fixCode=decoded && f.ext?f.gpsFix:-1;
+        int reject=0;
+        if(decoded) {
+            if(!f.ext) reject=scdiag::FALLBACK_EXT;
+            else if(f.gpsFix!=4) reject=scdiag::FALLBACK_FIX;
+            else if(f.hdop<1 || f.hdop>80) reject=scdiag::FALLBACK_HDOP;
+        }
+        bool logReject=false;
         pthread_mutex_lock(&lock);
         ++current.packets;
         if(!decoded) ++current.badData;
-        current.fixCode=decoded && f.ext?f.gpsFix:-1;
+        current.fixCode=fixCode;
         current.rawHdop=rawHdop;
+        if(reject) {
+            current.rejectStamp=scdiag::now();
+            current.rejectHdop=(unsigned)rawHdop;
+            current.rejectFix=(unsigned)fixCode;
+            current.rejectReason=(unsigned)reject;
+            if(reject!=lastRejectReason || rawHdop!=lastRejectHdop || fixCode!=lastRejectFix) {
+                lastRejectReason=reject;lastRejectHdop=rawHdop;lastRejectFix=fixCode;
+                logReject=true;
+            }
+        } else if(decoded) {
+            current.rejectReason=0;
+            current.rejectHdop=0;
+            current.rejectFix=0;
+            lastRejectReason=-1;lastRejectHdop=-2;lastRejectFix=-2;
+        }
         pthread_mutex_unlock(&lock);
+        if(logReject)
+            scdiag::log("fallback rejected hdop=%d fixCode=%d reason=%s",rawHdop,fixCode,
+                        scdiag::fallbackRejectName((unsigned)reject));
     } else if(m.fblock==car::kCarStatusFBlock && m.inst==car::kCarStatusInst) {
         if(m.fkt!=car::kCarStatusFkt && m.fkt!=car::kCarHeadingFkt) return;
         pthread_mutex_lock(&lock);
@@ -53,7 +80,14 @@ static void observe(const most::View& m,most::MsgClass c,void*) {
         pthread_mutex_unlock(&lock);
     }
 }
-static void onPrimary(const LocationFix&,void*) { primary=true; }
+static void onPrimary(const LocationFix&,void*) {
+    primary=true;
+    pthread_mutex_lock(&lock);
+    current.rejectReason=0;
+    current.rejectHdop=0;
+    current.rejectFix=0;
+    pthread_mutex_unlock(&lock);
+}
 static void onSatellites(const SatelliteStatus& st,void*) {
     pthread_mutex_lock(&lock);
     current.sats=st.used;
@@ -80,6 +114,9 @@ static void onCameraLocation(const LocationFix& f,void*) {
     s.hdop=rawHdop;
     s.mode=primary?1:2;
     ++s.accepted;
+    s.rejectReason=0;
+    s.rejectHdop=0;
+    s.rejectFix=0;
     pthread_mutex_unlock(&lock);
 }
 #ifdef SC_ROUTE_TEST
@@ -127,7 +164,7 @@ int main(int argc,char **argv) {
     int lastError=-1;
     unsigned config=~0u;
     int owner=argc==2?atoi(argv[1]):0;
-    scdiag::log("daemon 0.6.1 owner=%d uid=%d",owner,int(getuid()));
+    scdiag::log("daemon 0.6.2 owner=%d uid=%d",owner,int(getuid()));
     if(owner<=1 || !name_attach(NULL,"nbt-speedcamsd",0)) {
         scdiag::log("daemon attach failed err=%d",errno);return 1;
     }
@@ -230,6 +267,25 @@ int main(int argc,char **argv) {
         warning=over;last=a;
         s.warning=over;
         outputs.update(s,a,drive);
+        if(i && i%30==0) {
+            char order[48]={0};
+            size_t used=0;
+            for(unsigned j=0;j<s.cidOrderCount && j<3;j++) {
+                char tok[16];
+                int len=snprintf(tok,sizeof(tok),"%s%u",j?",":"",s.cidOrder[j]);
+                if(len<=0 || used+(size_t)len>=sizeof(order)) break;
+                memcpy(order+used,tok,(size_t)len);
+                used+=(size_t)len;
+                order[used]=0;
+            }
+            scdiag::log("diag link=%d gps rx=%u C00=%u 203=%u accepted=%u mode=%s hdop=%d fix=%d reject=%s/%u/%u cwb state=%u wanted=%u mask=%u free=%u occupied=%u unknown=%u priority=%u result=%u batches=%u answers=%u errors=%u cid result=%d reason=%s order=%s block=%u context=%u",
+                int(s.linkUp),s.packets,s.statusPackets,s.headingPackets,s.accepted,
+                mode==1?"3D":mode==2?"fallback":"none",s.rawHdop,s.fixCode,
+                scdiag::fallbackRejectName(s.rejectReason),s.rejectHdop,s.rejectFix,
+                s.cwbState,s.cwbWanted,s.cwbMask,s.cwbFree,s.cwbOccupied,s.cwbUnknown,
+                s.cwbPriority,s.cwbResult,s.cwbBatches,s.cwbAnswers,s.cwbErrors,
+                s.cidResult,scdiag::cidReasonName(s.cidReason),order,s.cidBlock,s.cidBlockContext);
+        }
         s.check=gps::checksum(s);
         FILE *fp=fopen(gps::path,"wb");
         if(!fp) scdiag::log("IPC open err=%d",errno);

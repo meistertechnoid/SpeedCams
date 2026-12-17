@@ -11,7 +11,14 @@ struct Sample {
     unsigned packets,accepted,linkUp;
     unsigned statusPackets,headingPackets,badData,statusStamp,headingStamp;
     int mode,haveStatus,haveHeading,sats,receiver,compass,fixCode,hdop,rawHdop;
-    unsigned test,blocked,check;
+    unsigned test,blocked;
+    // Diagnostics shared by the daemon and the RHMI plugin (never coordinates).
+    unsigned rejectStamp,rejectHdop,rejectFix,rejectReason;
+    int cidResult; unsigned cidReason,cidOrderCount,cidOrder[3],cidBlock,cidBlockContext;
+    unsigned cwbState,cwbWanted,cwbMask,cwbPriority,cwbShared,cwbBorrowed,cwbResult;
+    unsigned cwbFree,cwbOccupied,cwbUnknown;
+    unsigned cwbBatches,cwbAnswers,cwbErrors,cwbTimeouts,cwbRefused;
+    unsigned check;
 };
 inline unsigned checksum(const Sample &s) {
     const unsigned char *p=reinterpret_cast<const unsigned char*>(&s);
@@ -19,5 +26,5 @@ inline unsigned checksum(const Sample &s) {
     for(unsigned i=0;i<sizeof(s)-sizeof(s.check);++i) h=(h^p[i])*16777619u;
     return h;
 }
-const unsigned version=0x53430600;
+const unsigned version=0x53430601;
 }

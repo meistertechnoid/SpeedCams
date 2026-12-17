@@ -87,6 +87,14 @@ struct Panel {
         if(!shared && was!=active()) visible(b,0x17,active(),true);
     }
 };
+struct ClusterDiag {
+    unsigned state,wanted,mask,priority,shared,borrowed,result;
+    unsigned freeMask,occupied,unknown;
+    unsigned batchesDone,batchesDropped,calls,answers,timeouts,errors,refused;
+    ClusterDiag():state(0),wanted(0),mask(0),priority(0),shared(0),borrowed(0),result(255),
+        freeMask(0),occupied(0),unknown(0),batchesDone(0),batchesDropped(0),calls(0),answers(0),
+        timeouts(0),errors(0),refused(0){}
+};
 class Cluster {
     HudTerminal port;
     Panel panel;
@@ -94,37 +102,79 @@ class Cluster {
     int previous;
     bool started;
     bool borrowed;
+    ClusterDiag diagState;
 public:
     Cluster():port(config()),epoch(0),previous(-1),started(false),borrowed(false){}
     bool attach(nbt::most::Client &c) {return port.attach(c);}
     void start() {started=port.start();scdiag::log("6WB thread=%d",started);}
+    ClusterDiag diagnostics() const {return diagState;}
     void update(const Alert &a,int mask,bool priority) {
 #ifdef SC_ROUTE_TEST
         Panel next=panel;
         Batch b("test");
         next.render(b,a,mask);
+        diagState.wanted=mask;
+        diagState.mask=mask;
+        diagState.priority=priority?1:0;
+        diagState.freeMask=mask;
+        diagState.occupied=0;
+        diagState.unknown=0;
+        diagState.result=b.calls.empty()?255:0;
         if(!b.calls.empty()) scdiag::log("6WB simulated mask=%d calls=%u segments=%d",mask,unsigned(b.calls.size()),next.count);
         panel=next;
 #else
-        if(!started) return;
+        unsigned wanted=mask;
+        diagState.wanted=wanted;
+        diagState.priority=priority?1:0;
+        if(!started) {
+            diagState.state=0;diagState.mask=0;diagState.shared=0;diagState.borrowed=0;
+            diagState.freeMask=0;diagState.occupied=0;diagState.unknown=wanted;
+            return;
+        }
         Status state=port.status();
         if(state==kNavActive && mask && priority && port.claim()) state=port.status();
         unsigned fields=0;
         if(state==kNavActive || borrowed) {
-            unsigned wanted=mask;
-            if(panel.sign) wanted|=1;
-            if(!panel.text.empty()) wanted|=2;
-            if(panel.icon) wanted|=4;
-            if(panel.bars) wanted|=8;
-            fields=port.borrow(wanted);
+            unsigned wantedBorrow=mask;
+            if(panel.sign) wantedBorrow|=1;
+            if(!panel.text.empty()) wantedBorrow|=2;
+            if(panel.icon) wantedBorrow|=4;
+            if(panel.bars) wantedBorrow|=8;
+            fields=port.borrow(wantedBorrow);
             state=port.status();
             if(fields) mask&=fields;
             if(borrowed && !fields && state==kReady) panel=Panel();
             borrowed=fields!=0;
         }
+        diagState.state=(unsigned)state;
+        diagState.mask=(unsigned)mask;
+        diagState.shared=fields;
+        diagState.borrowed=borrowed?1:0;
+        if(state==kReady) {
+            diagState.freeMask=borrowed?fields:wanted;
+            diagState.occupied=wanted & ~diagState.freeMask;
+            diagState.unknown=0;
+        } else if(state==kNavActive) {
+            diagState.freeMask=fields;
+            diagState.occupied=wanted & ~fields;
+            diagState.unknown=0;
+        } else {
+            diagState.freeMask=0;
+            diagState.occupied=0;
+            diagState.unknown=wanted;
+        }
+        TerminalStats st=port.stats();
+        diagState.batchesDone=st.batchesDone;
+        diagState.batchesDropped=st.batchesDropped;
+        diagState.calls=st.calls;
+        diagState.answers=st.answers;
+        diagState.timeouts=st.timeouts;
+        diagState.errors=st.errors;
+        diagState.refused=st.refused;
         int key=state*64+mask*4+(priority?2:0)+borrowed;
         if(previous!=key) {
-            scdiag::log("6WB state=%s mask=%d priority=%d shared=%u",statusName(state),mask,priority,fields);
+            scdiag::log("6WB state=%s mask=%d priority=%d shared=%u free=%u occupied=%u unknown=%u",
+                        statusName(state),mask,priority,fields,diagState.freeMask,diagState.occupied,diagState.unknown);
             previous=key;
         }
         if(state!=kReady || epoch!=port.epoch()) {
@@ -138,6 +188,7 @@ public:
         next.render(b,a,mask,borrowed);
         if(b.calls.empty()) return;
         SubmitResult r=port.submit(b);
+        diagState.result=(unsigned)r;
         if(r==kQueued || r==kMerged || r==kReplaced) panel=next;
         scdiag::log("6WB mask=%d calls=%u result=%s",mask,unsigned(b.calls.size()),submitResultName(r));
 #endif

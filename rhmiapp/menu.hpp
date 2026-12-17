@@ -77,7 +77,7 @@ static void start() {
     output.load(); syncDisplay(); line(215,"Тесты только на стоянке");
     line(207,"База не подключена");
     line(208,"Обнаружение камер отключено");
-    line(212,"SpeedCam 0.6.1");
+    line(212,"SpeedCam 0.6.2");
     line(213,"ID6 Light   /   GPS MOST");
     line(209,"Лог   /dev/shmem/SpeedCam.log");
 #else
@@ -88,6 +88,65 @@ static void start() {
     line(213,"ID6 Light   /   Демонстрация");
 #endif
 }
+#ifdef SC_LIVE
+static const char* cidResultRu(int r) {
+    return r>0?"показан":r<0?"ошибка":"скрыт";
+}
+static const char* cidReasonRu(unsigned r) {
+    switch(r) {
+        case scdiag::CID_UNKNOWN_ORDER: return "неизвестный порядок";
+        case scdiag::CID_ID_OCCUPIED: return "ID занят";
+        case scdiag::CID_SURFACE_MISSING: return "нет поверхности";
+        case scdiag::CID_SCREEN: return "Screen недоступен";
+        case scdiag::CID_ORDER: return "ошибка порядка";
+        case scdiag::CID_POST: return "ошибка кадра";
+        case scdiag::CID_BLOCKED: return "блокировка HMI";
+        case scdiag::CID_HIDDEN: return "скрыто";
+        case scdiag::CID_SHOWN: return "показан";
+        default: return "-";
+    }
+}
+static const char* clusterStateRu(unsigned s) {
+    switch(s) {
+        case 0: return "offline";
+        case 1: return "ready";
+        case 2: return "nav";
+        case 3: return "failed";
+        default: return "?";
+    }
+}
+static const char* submitResultRu(unsigned r) {
+    switch(r) {
+        case 0: return "в очереди";
+        case 1: return "заменено";
+        case 2: return "объединено";
+        case 3: return "не готово";
+        case 4: return "отказ";
+        default: return "нет";
+    }
+}
+static const char* rejectRu(unsigned r) {
+    switch(r) {
+        case scdiag::FALLBACK_HDOP: return "HDOP";
+        case scdiag::FALLBACK_FIX: return "fixCode";
+        case scdiag::FALLBACK_EXT: return "нет полей";
+        default: return "нет";
+    }
+}
+static void orderText(const gps::Sample &s,char *out,size_t n) {
+    if(!out || !n) return;
+    out[0]=0;
+    size_t used=0;
+    for(unsigned i=0;i<s.cidOrderCount && i<3;i++) {
+        char tok[16];
+        int len=snprintf(tok,sizeof(tok),"%s%u",i?",":"",s.cidOrder[i]);
+        if(len<=0 || used+(size_t)len>=n) break;
+        memcpy(out+used,tok,(size_t)len);
+        used+=(size_t)len;
+        out[used]=0;
+    }
+}
+#endif
 static void refresh(unsigned tick) {
 #ifndef SPEEDCAM_RENDER_TEST
 #ifdef SC_LIVE
@@ -119,9 +178,41 @@ static void refresh(unsigned tick) {
     snprintf(speed,sizeof(speed),"MOST  %s   Спутники %s   HDOP %s",
              !s.valid?"--":s.mode==1?"3D":"fallback",sats,hdop);
     line(214,speed);
-    line(209,scusb::ready()?"USB   /   SpeedCam.log":"RAM   /   SpeedCam.log");
-    snprintf(info,sizeof(info),"MOST %s   GPS %u / %u",s.linkUp?"OK":"--",s.accepted,s.packets);
-    line(210,gps::alive?info:"Нет связи с демоном");
+    char rawHd[16]="--", order[48]="", a1[120], a2[120], a3[120];
+    if(s.rawHdop>0) snprintf(rawHd,sizeof(rawHd),"%d,%d",s.rawHdop/10,s.rawHdop%10);
+    orderText(s,order,sizeof(order));
+    unsigned age=s.stamp?(scdiag::now()-s.stamp)/1000:0;
+    unsigned page=(tick/4)%4;
+    if(page==0) {
+        snprintf(a1,sizeof(a1),"Служба %s   MOST %s   лог %s",
+                 gps::alive?"OK":"нет",s.linkUp?"OK":"--",scusb::ready()?"USB":"RAM");
+        snprintf(a2,sizeof(a2),"GPS 440 %u / C00 %u / 203 %u / принято %u",
+                 s.packets,s.statusPackets,s.headingPackets,s.accepted);
+        snprintf(a3,sizeof(a3),"режим %s   fix %d   HDOP %s   возраст %u с",
+                 !s.valid?"--":s.mode==1?"3D":"fallback",s.fixCode,rawHd,age);
+    } else if(page==1) {
+        snprintf(a1,sizeof(a1),"6WB %s   приоритет %s   mask %u",
+                 clusterStateRu(s.cwbState),s.cwbPriority?"вкл":"выкл",s.cwbMask);
+        snprintf(a2,sizeof(a2),"свободно %u / занято %u / неизв. %u / общие %u",
+                 s.cwbFree,s.cwbOccupied,s.cwbUnknown,s.cwbShared);
+        snprintf(a3,sizeof(a3),"запрос %u   очередь %s   ответы %u / ошибки %u",
+                 s.cwbWanted,submitResultRu(s.cwbResult),s.cwbAnswers,s.cwbErrors);
+    } else if(page==2) {
+        snprintf(a1,sizeof(a1),"CID %s   %s",cidResultRu(s.cidResult),cidReasonRu(s.cidReason));
+        snprintf(a2,sizeof(a2),"порядок %s   блок %u",order[0]?order:"-",s.cidBlock);
+        snprintf(a3,sizeof(a3),"окно 1380 %s   контекст %u",
+                 s.cidResult>0?"видно":s.cidResult<0?"ошибка":"скрыто",s.cidBlockContext);
+    } else {
+        snprintf(a1,sizeof(a1),"GPS %s   fix %d   HDOP %s   спутники %s",
+                 !s.valid?"--":s.mode==1?"3D":"fallback",s.fixCode,rawHd,sats);
+        snprintf(a2,sizeof(a2),"отказ %s   hdop %u / fix %u   возраст %u с",
+                 rejectRu(s.rejectReason),s.rejectHdop,s.rejectFix,age);
+        snprintf(a3,sizeof(a3),"MOST пакеты %u   C00 %u   принято %u",
+                 s.packets,s.statusPackets,s.accepted);
+    }
+    line(209,a1);
+    line(210,a2);
+    line(211,a3);
 #else
     speedcam::CameraView v=speedcam::demo(tick);
     char summary[160];
