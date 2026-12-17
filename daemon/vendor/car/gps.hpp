@@ -469,9 +469,13 @@ private:
 };
 
 // Camera tracking can use a good extended fix while the separate receiver status is transient.
-// Для камер допускается качественная позиция при временной потере статуса приёмника.
+// Для камер допускается позиция с расширенными полями при временной потере статуса приёмника.
+// HDOP передаётся в десятых долях; шкала источника ограничена 80 (8,0). Реальные фиксы
+// автомобиля встречаются с HDOP 25..37, поэтому резервная ветка принимает весь диапазон 1..80.
+// Верхняя граница — проверка корректности поля, а не гарантия качества; от ложных срабатываний
+// на параллельных дорогах по-прежнему защищают проверки трекера по направлению и боковому смещению.
 inline bool positionUsableForCamera(const CarFix& fix) {
-    return fix.ext && fix.gpsFix == 4 && fix.hdop > 0 && fix.hdop <= 25;
+    return fix.ext && fix.gpsFix == 4 && fix.hdop >= 1 && fix.hdop <= 80;
 }
 
 typedef void (*LocationCb)(const LocationFix& fix, void* user);

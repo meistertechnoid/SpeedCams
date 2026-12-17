@@ -411,6 +411,9 @@ static void testPositionUsable() {
     assert(!positionUsable(true, s, 1000, 1000 + kCarStatusMaxAgeMs + 1));
     assert(positionUsable(true, s, 0xFFFFFF00u, 100));
     assert(!positionUsable(true, s, 0xFFFFFF00u, 10000));
+    // Missing status is held back; a fresh status restores the position stream.
+    assert(!positionUsable(false, s, 1000, 1000));
+    assert(positionUsable(true, s, 1000, 1500));
     // Only a 3D fix passes: no fix, time only or 2D, and anything the sender's table cannot produce do not.
     s.receiver = kReceiverNoFix;
     assert(!positionUsable(true, s, 1000, 1000));
@@ -842,18 +845,69 @@ static void testLateRegistration() {
     assert(!gps.attach(c, 10000, &onFix, &onSats, &onCompass, &g_fixes));
 }
 
+static void testCameraFallback() {
+    nbt::car::CarFix f = {};
+    assert(!nbt::car::positionUsableForCamera(f));
+    f.ext = true;
+    f.gpsFix = 4;
+    const int good[] = {1, 11, 25, 28, 37, 80};
+    for (unsigned i = 0; i < sizeof(good) / sizeof(good[0]); ++i) {
+        f.hdop = (uint8_t)good[i];
+        assert(nbt::car::positionUsableForCamera(f));
+    }
+    const int bad[] = {0, 81, 255};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        f.hdop = (uint8_t)bad[i];
+        assert(!nbt::car::positionUsableForCamera(f));
+    }
+    f.hdop = 28;
+    f.gpsFix = 1;
+    assert(!nbt::car::positionUsableForCamera(f));
+    f.gpsFix = 3;
+    assert(!nbt::car::positionUsableForCamera(f));
+    f.gpsFix = 4;
+    f.ext = false;
+    assert(!nbt::car::positionUsableForCamera(f));
+
+    // The camera callback receives raw extended fixes while C00 is absent, including HDOP 25..80.
+    fake_dsi::reset();
+    g_fixes.clear();
+    g_sats.clear();
+    Client c;
+    CarGps gps;
+    assert(gps.attach(c, 0, NULL, &onSats, NULL, &g_fixes, &onFix));
+    assert(c.start("NBTAAD_MOST"));
+    fake_dsi::attach();
+    registered();
+    const uint8_t receivers[] = {0, 0, 0, 3, 0};
+    const uint8_t hdops[] = {1, 25, 28, 37, 80};
+    for (unsigned i = 0; i < sizeof(hdops) / sizeof(hdops[0]); ++i) {
+        std::vector<uint8_t> status = statusAt((uint16_t)(100 + i), receivers[i], 6);
+        sendCarStatus(&status[0], status.size());
+        std::vector<uint8_t> fix = tick((uint8_t)(50 + i));
+        fix[9] = hdops[i];
+        sendStatus(0x52, 0x00, 0x440, kOpStatus, &fix[0], fix.size(), 0x2022);
+        assert(g_fixes.size() == i + 1);
+        // Another receiver's copy of the same 440 fix must not extend the position lifetime.
+        sendStatus(0x52, 0x00, 0x440, kOpStatus, &fix[0], fix.size(), 0x204D);
+        assert(g_fixes.size() == i + 1);
+    }
+    // Invalid camera fixes are not forwarded.
+    const uint8_t badHdop[] = {0, 81};
+    for (unsigned i = 0; i < sizeof(badHdop) / sizeof(badHdop[0]); ++i) {
+        std::vector<uint8_t> fix = tick((uint8_t)(70 + i));
+        fix[9] = badHdop[i];
+        sendStatus(0x52, 0x00, 0x440, kOpStatus, &fix[0], fix.size(), 0x2022);
+        assert(g_fixes.size() == 5);
+    }
+    std::vector<uint8_t> fix = tick(80, 1);
+    fix[9] = 10;
+    sendStatus(0x52, 0x00, 0x440, kOpStatus, &fix[0], fix.size(), 0x2022);
+    assert(g_fixes.size() == 5);
+}
+
 int main() {
-    nbt::car::CarFix cameraFix = {};
-    assert(!nbt::car::positionUsableForCamera(cameraFix));
-    cameraFix.ext = true;
-    cameraFix.gpsFix = 4;
-    cameraFix.hdop = 11;
-    assert(nbt::car::positionUsableForCamera(cameraFix));
-    cameraFix.hdop = 80;
-    assert(!nbt::car::positionUsableForCamera(cameraFix));
-    cameraFix.hdop = 11;
-    cameraFix.gpsFix = 1;
-    assert(!nbt::car::positionUsableForCamera(cameraFix));
+    testCameraFallback();
 
     testDecode();
     testFilter();
