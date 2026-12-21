@@ -82,15 +82,25 @@ struct Settings {
         if(fclose(f) || !ok) return false;
         return true;
     }
-    bool set(unsigned i,unsigned value) {
+    // Persist through an explicit temporary file and atomic rename. The
+    // directory/path arguments keep the same code testable on the host without
+    // touching /var/opt/SpeedCam.
+    bool setIn(unsigned i,unsigned value,const char* dir,const char* target,const char* temp) {
         if(i>=Count || value>=sizes[i]) return false;
         Settings tmp=*this;
+        if(tmp.v[i]==value) return true;
         tmp.v[i]=value;
-        mkdir("/var/opt/SpeedCam",0755);
-        const char *path="/var/opt/SpeedCam/display.new";
-        if(!tmp.saveFile(path) || rename(path,file)) return false;
+        if(dir && *dir) mkdir(dir,0755);
+        bool saved=false;
+        if(tmp.saveFile(temp)) {
+            if(rename(temp,target)==0) saved=true;
+            else remove(temp);
+        }
         *this=tmp;
-        return true;
+        return saved;
+    }
+    bool set(unsigned i,unsigned value) {
+        return setIn(i,value,"/var/opt/SpeedCam",file,"/var/opt/SpeedCam/display.new");
     }
     bool cycle(unsigned i) {
         if(i>=Count) return false;
