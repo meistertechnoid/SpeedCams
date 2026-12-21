@@ -4,6 +4,7 @@
 #pragma once
 #include "cluster/6wb/6wb_camera_sign.hpp"
 #include "cluster/6wb/6wb_camera_picture.hpp"
+#include "radarbase_cluster_icons.hpp"
 #include "../rhmiapp/display.hpp"
 #include <stdlib.h>
 #include <vector>
@@ -41,14 +42,29 @@ static void layer(Batch &b,int &shown,int first,const Picture &p) {
     else visible(b,id,true,true);
     shown=id;
 }
+static const int ScaleSegments=10;
 static int segments(const Alert &a) {
-    return a.range>0 && a.metres>0?std::min(20,1+(a.metres-1)*20/a.range):0;
+    return a.range>0 && a.metres>0?std::min(ScaleSegments,1+(a.metres-1)*ScaleSegments/a.range):0;
 }
 static Picture scale(int n) {
     Picture p;
-    int color=n<=4?6:n<=8?8:n<=12?11:4;
-    for(int i=0;i<20;i++) wb::cameraRect(p,2+14*i,11,11,18,i<n?color:3);
+    for(int i=0;i<ScaleSegments;i++) wb::cameraRect(p,4+27*i,8,22,24,i<n?11:3);
     return p;
+}
+// Fallback for an unknown kind: fit the classic camera drawing into the same
+// 150 x 150 centre square used by the RadarBase vector icons.
+static Picture fittedCameraPicture(int type,bool rear) {
+    Picture source=wb::cameraPicture(type,rear);
+    Picture out;
+    for(size_t i=0;i<source.size();++i) {
+        Item item=source[i];
+        for(size_t j=0;j<item.poly.pts.size();++j) {
+            const Point src=item.poly.pts[j];
+            item.poly.pts[j]=shapes::pt(62+int(src.x)*96/220,50+int(src.y)*57/130);
+        }
+        out.push_back(item);
+    }
+    return out;
 }
 struct TextField {
     std::string text;
@@ -135,7 +151,9 @@ struct Panel {
         if(type!=shape) {
             if(type) {
                 Picture picture;
-                picture=wb::cameraPicture(a.type,a.rear);
+                const int iconType=nbt::cameras::kindIsAverageGroup(a.type)?
+                    nbt::cameras::KindSection:a.type;
+                if(!wb::clusterIcon(iconType,picture)) picture=fittedCameraPicture(a.type,a.rear);
                 layer(b,icon,0x1f,picture);
             } else {visible(b,icon,false);icon=0;}
             shape=type;

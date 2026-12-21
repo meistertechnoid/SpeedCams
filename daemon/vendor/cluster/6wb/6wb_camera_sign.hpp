@@ -27,7 +27,8 @@ inline void signDigits(Picture& out, int limit, int scale, int side = SignSize) 
         {8,4,8,{10,17,13,18,14,22,13,26,10,27,7,26,6,22,7,18}}
     };
     const int count = limit >= 100 ? 3 : limit >= 10 ? 2 : 1;
-    const int zoom=side>=80?2:1;
+    // Keep the numerals proportional when the same sign is drawn at different sizes.
+    const int zoom=side>=80 ? (side/42>2 ? side/42 : 2) : (side>=60 ? 2 : 1);
     const int width = (count == 3 ? 7 : 10)*zoom, height = (count == 3 ? 12 : 16)*zoom;
     const int span = count*width + (count-1)*2;
     for (int col=count-1; col>=0; --col, limit/=10) {
@@ -94,7 +95,7 @@ inline Raster cameraSignBitmap(int limit, int size = SignSize) {
         }
         if (!opaque) continue;
         const unsigned alpha=(opaque*255+8)/16;
-        const uint32_t colour = red ? shieldtext::blend(0xffffffffu,0xffed202au,red*255/opaque)
+        const uint32_t colour = red ? shieldtext::blend(0xffffffffu,0xffe32636u,red*255/opaque)
                                     : shieldtext::blend(0xffffffffu,0xff202124u,ink*255/opaque);
         image.dot(x,y,(alpha<<24)|(colour&0xffffffu));
     }
