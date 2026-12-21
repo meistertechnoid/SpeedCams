@@ -46,7 +46,7 @@ inline Picture cameraPicture(int type, bool rear = false) {
     const uint8_t white = 4, dark = 0;
     int car = rear ? 100 : 27;
     Picture pic;
-    if (type == cameras::Section) {
+    if (cameras::kindIsAverageGroup(type)) {
         // Paired posts mark the measured section. / Две стойки обозначают участок контроля.
         car = 59;
         for (int side=0; side<2; ++side) {
@@ -55,8 +55,8 @@ inline Picture cameraPicture(int type, bool rear = false) {
             cameraRect(pic,x+7,74,5,41,4);
         }
         for (int x=56;x<=150;x+=18) cameraRect(pic,x,46,10,3,3);
-    } else if (type == cameras::Signal || type == cameras::RedLight) {
-        const bool red = type == cameras::RedLight;
+    } else if (type == cameras::KindRedLight || type == cameras::KindNoStop || type == cameras::KindStopSign) {
+        const bool red = type == cameras::KindRedLight || type == cameras::KindStopSign;
         signalHead(pic,186,red);
         if (red) {
             cameraRect(pic,144,74,5,41,4);
@@ -66,7 +66,7 @@ inline Picture cameraPicture(int type, bool rear = false) {
             roadsideUnit(pic,143,43,true);
             cameraRect(pic,162,55,12,5,4);
         }
-    } else if (type == cameras::Mobile) {
+    } else if (type == cameras::KindMobile || type == cameras::KindFrequentMobile) {
         roadsideUnit(pic,173,54,true);
         const Point legs[] = {{-3,85},{3,85},{21,115},{14,115},{0,93},{-14,115},{-21,115}};
         cameraPoly(pic,182,legs,7,4);
