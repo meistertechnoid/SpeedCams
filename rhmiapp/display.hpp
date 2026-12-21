@@ -1,5 +1,6 @@
 #pragma once
 #include "diagnostics.hpp"
+#include "../daemon/cluster_layout.hpp"
 namespace display {
 enum { Priority, SignOff, TextOff, CameraOff, ScaleOff, OnlyOver, Overlay, Everywhere,
        SpeedOff, BarOff, Bottom, Size, Opacity, Limit, Speed, Distance, Type, Count };
