@@ -254,7 +254,7 @@ int main(int argc,char **argv) {
             fix.lat=s.lat/1e7; fix.lon=s.lon/1e7; fix.bearing=s.course;
             fix.time=now-double(scdiag::now()-s.stamp)/1000;
         }
-        Alert a=tracker.update(db,fix,now,s.disabled?0:ranges[prefs::get(1)],prefs::get(3));
+        Alert a=tracker.update(db,fix,now,s.disabled?0:ranges[prefs::get(1)],prefs::filterMask());
         if(last.active() && (!a.active() || last.id!=a.id))
             scdiag::log("end id=%u reason=%s",last.id,tracker.reason());
         if(a.active() && (!last.active() || a.id!=last.id)) {
