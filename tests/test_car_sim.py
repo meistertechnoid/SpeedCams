@@ -37,6 +37,8 @@ def main():
     assert raw == 640, raw  # 10 km/h * 64 = 640, the daemon's forward threshold
     assert car_sim.encode_gear(4) == b'\x04'
     assert car_sim.encode_condition(2) == b'\x02'
+    assert car_sim.encode_parking_brake(2) == b'\x02'
+    assert car_sim.encode_parking_brake(1) == b'\x01'
     print('test_car_sim OK')
     return 0
 

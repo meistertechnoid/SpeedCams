@@ -46,6 +46,10 @@ def add_package(tree, package):
     if daemon.exists():
         database=(package.parent/"cameras.txt").read_bytes()
         tree.add("/plug/SpeedCam/cameras.txt",0o100644,database,len(database))
+        sound = package.parent / "bell.wav"
+        if sound.is_file():
+            sound_blob = sound.read_bytes()
+            tree.add("/plug/SpeedCam/bell.wav", 0o100644, sound_blob, len(sound_blob))
         blob = daemon.read_bytes()
         tree.add("/plug/SpeedCam/nbt-speedcamsd", 0o100755, blob, len(blob))
     resource = package / "SpeedCam.pba"

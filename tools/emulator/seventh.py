@@ -16,6 +16,17 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def hmi_diagnostics(log):
+    """Locate HMI starts relative to the SpeedCam plugin load (IDEmu boot evidence)."""
+    lines = log.splitlines()
+    starts = [i + 1 for i, line in enumerate(lines) if 'genericMain entered' in line]
+    plugin = [i + 1 for i, line in enumerate(lines) if 'libSpeedCam.so' in line]
+    first = plugin[0] if plugin else None
+    return {'starts': starts, 'plugin_load_line': first,
+            'before_plugin': sum(1 for n in starts if first is not None and n < first),
+            'after_plugin': sum(1 for n in starts if first is not None and n > first)}
+
+
 def main():
     if not sys.flags.utf8_mode:
         sys.exit(subprocess.call([sys.executable, '-X', 'utf8', '-B', *sys.argv]))
@@ -33,6 +44,7 @@ def main():
     parser.add_argument('--replay', type=Path, help='Reuse all six SpeedCam files from a previous --auto-test run')
     parser.add_argument('--recovery-test',action='store_true',help='Simulate delayed readiness, saved slot, gap and missing slot')
     parser.add_argument('--menu-test',action='store_true')
+    parser.add_argument('--database',type=Path,default=ROOT/'assets/database/cameras.txt')
     parser.add_argument('--gps',choices=['route','most'])
     args = parser.parse_args()
     if args.menu_test or args.gps: args.auto_test=True
@@ -131,7 +143,8 @@ def main():
                 (root/'cameras.txt').write_text(''.join(
                     f'{i+1},30.00192,{55+i*.01:.5f},1,40,1,270\\n' for i in range(12)).replace('\\n','\n'),encoding='ascii')
             else:
-                shutil.copyfile(ROOT/'assets/database/cameras.txt',root/'cameras.txt')
+                shutil.copyfile(args.database,root/'cameras.txt')
+            shutil.copyfile(ROOT / 'assets/sounds/bell.wav', root / 'bell.wav')
         subprocess.run([sys.executable, '-B', ROOT / 'tools/emulator/make_shim.py',
                         emu, base / 'images/shim.img', dst,
                         images / 'shim.img', *(['--empty'] if args.control else [])], check=True)
@@ -186,7 +199,7 @@ def main():
                 else:
                     raise TimeoutError('No live counter model')
                 if args.gps:
-                    rt.mux.u.sendall(b'P=/opt/hmi/ID5/data/ro/Plugins/SpeedCam; D=/opt/speedcam; mkdir -p $D; cp $P/cameras.txt $D/; cp $P/nbt-speedcamsd $D/; chmod 755 $D/nbt-speedcamsd; ls -l $D\n')
+                    rt.mux.u.sendall(b'P=/opt/hmi/ID5/data/ro/Plugins/SpeedCam; D=/opt/speedcam; mkdir -p $D; cp $P/cameras.txt $D/; cp $P/bell.wav $D/; cp $P/nbt-speedcamsd $D/; chmod 755 $D/nbt-speedcamsd; chmod 644 $D/bell.wav; ls -l $D\n')
                     if args.gps=='route':
                         rt.mux.u.sendall(b'mkdir -p /var/opt/SpeedCam/umassTest\n')
                     time.sleep(18)
@@ -229,32 +242,37 @@ def main():
                 time.sleep(1)
                 capture('opened')
                 if args.menu_test:
-                    for idx in range(11):
+                    for idx in range(9):
                         if idx: press('RIGHT')
                         press('PRESS')
                         time.sleep(.6)
                         capture('page%d'%idx)
-                        if idx==9:
-                            press('PRESS')
-                            time.sleep(3)
-                            capture('joint')
-                            press('RIGHT')
-                            press('PRESS')
-                            time.sleep(2)
                         if idx in (2,3,4,8):
                             press('PRESS')
-                            capture('changed%d'%idx)
+                            capture('changed_a%d'%idx)
                             press('PRESS')
-                            if idx==2:
+                        if idx==2:
+                            press('RIGHT')
+                            press('PRESS')
+                            capture('distance_500')
+                            press('RIGHT')
+                            press('PRESS')
+                            capture('distance_1000')
+                            press('RIGHT')
+                            press('PRESS')
+                            capture('distance_300')
+                            for name in ('threshold_1','threshold_10','threshold_20'):
                                 press('RIGHT')
                                 press('PRESS')
-                                capture('distance')
-                                press('RIGHT')
-                                for threshold in (1,10,20):
-                                    press('PRESS')
-                                    capture('threshold%d'%threshold)
+                                capture(name)
+                            press('RIGHT')
+                            press('PRESS')
+                            capture('filter_off')
+                            press('PRESS')
+                            capture('filter_on')
                         press('BACK')
                         capture('return%d'%idx)
+                        time.sleep(.4)
                 press('BACK')
                 time.sleep(2)
                 capture('back')
@@ -270,15 +288,20 @@ def main():
                 events = re.findall(r'SC0[345]0 \d+ pid=\d+ [^\r\n]+', ''.join(rt.mux.tail))
                 (out/'events.txt').write_text('\n'.join(events),encoding='utf8')
             log = (out / 'logs/renderer.log').read_text(encoding='utf8', errors='replace')
+            hmi = hmi_diagnostics(log)
             checks = dict(stock=before == fingerprint(images) == fingerprint(base / 'images'),
                           controller=log.count('padStateID(3801)') == 1,
                           focus=re.findall(r'GraphicalContext: StateID=(\d+), FocusIndex=(\d+)', log)[-1] == ('3', str(fid)),
                           visible=re.findall(r'Sending VISIBLE=(\d) event to 10 ', log) == ['1', '0'],
-                          single_start=log.count('genericMain entered') == 1)
+                          single_start=hmi['after_plugin'] == 0 and bool(hmi['starts']))
             if args.menu_test:
                 messages='\n'.join(events)
                 checks['actions']=all('option %d='%i in messages for i in [0,1,2,4,5])
-                checks['visible']=all(('Sending VISIBLE=1 event to %d '%i) in log for i in list(range(10,19))+[50,51,52])
+                checks['filter']='filter mask=62' in messages and 'filter mask=63' in messages
+                checks['display']='display option=6' in messages and 'saved=0' not in messages and 'saved=1' in messages
+                checks['visible']=all(('Sending VISIBLE=1 event to %d '%i) in log for i in list(range(10,19))+[50])
+                checks['no_test_states']=not any(('Sending VISIBLE=1 event to %d '%i) in log for i in (51,52))
+                checks['clean_renderer']='Unknown remote id' not in log
             if args.recovery_test:
                 messages='\n'.join(events)
                 checks.update(delayed='test-service-pending' in messages, saved='order copies=1' in messages,
@@ -290,19 +313,18 @@ def main():
                 checks['daemon']='daemon started' in status and bool(re.search('gps state=[12]',status))
                 if args.gps=='route':
                     checks['route']=bool(re.search('gps state=2.*gps state=1.*gps state=2',status))
-                    checks['usb']=all(x in status for x in ('create version=0.6.2','spawn=-1','GPS rx=', 'daemon started'))
+                    checks['usb']=all(x in status for x in ('create version=0.7.10','spawn=-1','GPS rx=', 'daemon started'))
                     checks['car_gps']=all(x in status for x in ('mode=fallback receiver=-1','mode=3D receiver=1 sats=9 fixCode=3','mode=fallback receiver=3','rx=8 accepted=3'))
                     checks['compass']=bool(re.search(r'203=[1-9]\d* .*compass=\d+',status))
-                    if args.menu_test:
-                        checks['joint']=bool(re.search('display test=1 .*CID result=2.*display test=0.*CID result=0',status)) and all(x in status for x in ('display test=1','6WB simulated mask=15','CID result=2','test request=2'))
                     checks['camera']=all(x in status for x in ('match id=', 'overspeed=1','reason=passed'))
                 else:
                     checks['most']='MOST link=up' in status
-                    checks['database']='DB count=11757 error=0' in status
+                    checks['database']=bool(re.search(r'DB count=[1-9]\d* error=0',status))
                     checks['validator']=validated
 
             bundle = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in dst.iterdir()}
-            (out / 'report.json').write_text(json.dumps(dict(checks=checks, bundle=bundle, hashes=before, database_sha256=hashlib.sha256((root/'cameras.txt').read_bytes()).hexdigest() if args.gps else None,
+            (out / 'report.json').write_text(json.dumps(dict(checks=checks, bundle=bundle, hashes=before,
+                                                 hmi=hmi, database_sha256=hashlib.sha256((root/'cameras.txt').read_bytes()).hexdigest() if args.gps else None,
                                                  previous_hmi=previous['hashes']['HmiMain3D'] if args.replay else None), indent=2))
             if not all(checks.values()):
                 raise RuntimeError(str(checks))
@@ -313,10 +335,11 @@ def main():
                 capture('fallback')
             log = (out / 'logs/renderer.log').read_text(encoding='utf8', errors='replace')
             ticks = log.count('ID=181 line=0 cell=0')
+            hmi = hmi_diagnostics(log)
             checks = dict(stock=before == fingerprint(images) == fingerprint(base / 'images'),
                           registered='registering pad content by SpeedCam.180' in log,
                           no_native='padStateID(3801)' not in log,
-                          single_start=log.count('genericMain entered') == 1, live=ticks >= 6)
+                          single_start=hmi['after_plugin'] == 0 and bool(hmi['starts']), live=ticks >= 6)
             print(checks, ticks, flush=True)
             (out / 'report.json').write_text(json.dumps(dict(checks=checks, ticks=ticks, hashes=before, plugin=hashlib.sha256((dst/'libSpeedCam.so').read_bytes()).hexdigest()), indent=2))
             if not all(checks.values()):

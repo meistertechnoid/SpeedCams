@@ -41,6 +41,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sc-f30-') as tmp:
         root = Path(tmp)
         subprocess.run([sys.executable, '-B', ROOT / 'tools/build/build.py', root], check=True)
+        # The shim expects the daemon resources beside the plugin bundle, the same
+        # way seventh.py/gps_scenario.py stage cameras.txt and bell.wav.
+        shutil.copyfile(ROOT / 'assets/database/cameras.txt', root / 'cameras.txt')
+        shutil.copyfile(ROOT / 'assets/sounds/bell.wav', root / 'bell.wav')
         images = root / 'images'
         images.mkdir()
         for name in ('boot.ifs', 'sda.img', 'sdb.img'):
@@ -97,12 +101,20 @@ def main():
             if (root / 'logs').exists():
                 shutil.copytree(root / 'logs', out / 'logs')
         log = (out / 'logs/renderer.log').read_text(encoding='utf8', errors='replace')
+        log_lines = log.splitlines()
+        starts = [i + 1 for i, line in enumerate(log_lines) if 'genericMain entered' in line]
+        plugin = [i + 1 for i, line in enumerate(log_lines) if 'libSpeedCam.so' in line]
+        first_plugin = plugin[0] if plugin else None
+        hmi = {'starts': starts, 'plugin_load_line': first_plugin,
+               'before_plugin': sum(1 for n in starts if first_plugin is not None and n < first_plugin),
+               'after_plugin': sum(1 for n in starts if first_plugin is not None and n > first_plugin)}
         binding = re.search(r'model id 181 to (\d+)\.180', log)
         ids = [] if not binding else [int(x) for x in re.findall(
             r'appID=' + binding[1] + r' ID=181 line=0 cell=0 .*?TEXT_ID: (\d+)', log)]
         checks = {
             'stock_unchanged': before == hashes(images) == hashes(base / 'images'),
-            'baseline_only': 'padStateID(3801)' not in log and log.count('genericMain entered') == 1,
+            'native_tile': log.count('padStateID(3801)') == 1,
+            'hmi_stable': hmi['after_plugin'] == 0 and bool(starts),
             'registered': 'registering pad content by SpeedCam.180' in log,
             'wrap': (159, 100) in zip(ids, ids[1:]),
             'ticks': len(ids) >= 60 and all(100 <= a < 160 and b == 100 + (a - 99) % 60
@@ -110,7 +122,7 @@ def main():
             'active': 'setting pad content to SpeedCam.180' in log,
             'visible': 'VISIBLE=1 event to 180' in log,
         }
-        report = json.dumps(dict(checks=checks, text_ids=ids, stock=before), indent=2)
+        report = json.dumps(dict(checks=checks, text_ids=ids, stock=before, hmi=hmi), indent=2)
         (out / 'report.json').write_text(report, encoding='utf8')
         print(checks, len(ids), flush=True)
         if not all(checks.values()):

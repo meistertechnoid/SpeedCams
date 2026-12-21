@@ -1,4 +1,4 @@
-"""Virtual-car harness for IDEmu: publishes car GPS, C00/203 and 0x621/0x626/0x228 Status frames.
+"""Virtual-car harness for IDEmu: publishes car GPS, C00/203 and 0x621/0x626/0x228/0xCB5 Status frames.
 
 The built-in IDEmu MostCar has two differences from the real NBT Evo that matter for SpeedCam:
   * 0x05/0 fkt 0x621 is sent as km/h*100 instead of the real 1/64 km/h scale;
@@ -98,17 +98,23 @@ def encode_condition(condition):
     return struct.pack('>B', int(condition) & 0xFF)
 
 
+def encode_parking_brake(raw):
+    """0x05/0 0xCB5 raw byte, as captured from the car: 2 = on, 1 = released."""
+    return struct.pack('>B', int(raw) & 0xFF)
+
+
 class CarSim:
     """Publishes virtual-car Status frames over IDEmu's MostBridge from the virtual GPS/CAN."""
     KEYS = ((0x52, 0, 0x440), (0xCD, 1, 0xC00), (0xCD, 1, 0x203),
-            (0x05, 0, 0x621), (0x05, 0, 0x626), (0x05, 0, 0x228))
+            (0x05, 0, 0x621), (0x05, 0, 0x626), (0x05, 0, 0x228), (0x05, 0, 0xCB5))
 
-    def __init__(self, rt, gps=None, gear=4, condition=1, interval=0.5, force_unsubscribed=True,
-                 target_device=None):
+    def __init__(self, rt, gps=None, gear=4, condition=1, parking_brake=1, interval=0.5,
+                 force_unsubscribed=True, target_device=None):
         self.rt = rt
         self.gps = gps if gps is not None else getattr(rt, 'gps', None)
         self.gear = gear
         self.condition = condition
+        self.parking_brake = parking_brake
         self.interval = interval
         self.force_unsubscribed = force_unsubscribed
         self.target_device = target_device
@@ -199,6 +205,7 @@ class CarSim:
             (0x05, 0, 0x621): encode_621(speed_kmh),
             (0x05, 0, 0x626): encode_condition(self.condition),
             (0x05, 0, 0x228): encode_gear(self.gear),
+            (0x05, 0, 0xCB5): encode_parking_brake(self.parking_brake),
         }
 
     def step(self):
