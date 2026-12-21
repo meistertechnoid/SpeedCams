@@ -52,10 +52,8 @@ static Wire copyOf(const most::Msg& m) { return Wire(kHost, kNav, m.fkt, most::k
 static Wire navCall(uint16_t fkt, const std::vector<uint8_t>& p) { return Wire(kNav, kHost, fkt, most::kOpStartResultAck, p); }
 static Wire navAnswer(uint16_t fkt, const std::vector<uint8_t>& p) { return Wire(kHost, kNav, fkt, most::kOpResultAck, p); }
 // The cluster's answer to a navigation text: like ours, without the 00 00.
-static Wire navTextAnswer(uint16_t h, const char* t) {
-    std::vector<uint8_t> p = setText(h, t);
-    p.resize(p.size() - 2);
-    return navAnswer(kTextareaSetText, p);
+static Wire navTextCall(uint16_t h, const char* t) {
+    return navCall(kTextareaSetText, setText(h, t));
 }
 
 static Core readyCore(const Config& c = config()) {
@@ -173,7 +171,7 @@ static void testMeasureRefusedAfterTakeover() {
     most::Msg msg;
     assert(k.next(0, msg) && msg.fkt == kGetSize);
 
-    Wire factory = navAnswer(0xC02, std::vector<uint8_t>(3, 0));
+    Wire factory = navCall(kRemoveAllItems, removeAllItems(7));
     k.onMessage(factory.v, 1);
     assert(k.status() == kNavActive);
 
@@ -510,15 +508,19 @@ static void testCopiesIgnored() {
     Wire ct = copyOf(t), cr = copyOf(r);
     k.onMessage(ct.v, 100);                             // the copy of a text answer has no terminator
     k.onMessage(cr.v, 101);
-    assert(k.status() == kReady && k.stats().copies == 2 && k.stats().navMsgs == 0);
+    // Unknown recipient route: before the direct answers/route proof these are
+    // pending proof events, not confirmed copies.
+    assert(k.status() == kReady && k.stats().copies == 0 && k.stats().navMsgs == 0);
     Wire at = answer(t), ar = answer(r);
     k.onMessage(at.v, 102);
     k.onMessage(ar.v, 102);
     assert(k.stats().batchesDone == 1);
+    assert(k.stats().copies == 2);                      // two distinct pairs prove the recipient route
 
     Wire late = copyOf(r);
-    k.onMessage(late.v, 102 + config().copyMs + 1);     // past the window after our answer: that is the navigation
-    assert(k.status() == kNavActive && k.stats().navMsgs == 1);
+    k.onMessage(late.v, 102 + config().copyMs + 1);     // past the window: a foreign ResultAck, not our copy
+    assert(k.status() == kReady && k.stats().navMsgs == 0);
+    assert(k.stats().indirects == 1);                   // indirect prohibition, no factory-nav transition
 }
 
 static void testOwnAndForeignIgnored() {
@@ -560,7 +562,7 @@ static void testNavTakeoverMidBatch() {
 
 static void testNavFinishes() {
     Core k = readyCore();
-    Wire start = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    Wire start = navCall(kSetVisibility, setVisibility(kFrame, true));
     k.onMessage(start.v, 1000);
     assert(k.status() == kNavActive);
     k.tick(60000);
@@ -597,13 +599,13 @@ static void testNavFinishes() {
 static void testNavClaim() {
     Core k = readyCore();
     assert(k.claim(500));                                     // nothing to take: ready
-    Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    Wire on = navCall(kSetVisibility, setVisibility(kFrame, true));
     k.onMessage(on.v, 1000);
-    Wire poly = navAnswer(kAddPolygon, addPolygon(6, 0, kPolygon, std::vector<Point>(3)));
+    Wire poly = navCall(kAddPolygon, addPolygon(6, 0, kPolygon, std::vector<Point>(3)));
     k.onMessage(poly.v, 2000);
     k.tick(120000);
     assert(k.status() == kNavActive);                         // its route is on screen: no quiet ever releases it
-    Wire poly2 = navAnswer(kAddPolygon, addPolygon(6, 1, kPolygon, std::vector<Point>(3)));
+    Wire poly2 = navCall(kAddPolygon, addPolygon(6, 1, kPolygon, std::vector<Point>(3)));
     k.onMessage(poly2.v, 121000);
     assert(!k.claim(125999) && k.status() == kNavActive);     // drawn 4999 ms ago: still its HUD
     Status s;
@@ -617,12 +619,12 @@ static void testNavClaim() {
 // drawing seen without its frame-on (a route already running at start-up) holds until the frame goes off.
 static void testNavWithoutRoute() {
     Core k = readyCore();
-    Wire setup = navAnswer(kRemoveAllItems, removeAllItems(7));
+    Wire setup = navCall(kRemoveAllItems, removeAllItems(7));
     k.onMessage(setup.v, 1000);
     assert(k.status() == kNavActive && k.msUntilDeadline(1000) == 5000);
-    Wire empty = navTextAnswer(3, "");
+    Wire empty = navTextCall(3, "");
     k.onMessage(empty.v, 2000);                               // an empty text is not drawing
-    Wire other = navAnswer(kSetVisibility, setVisibility(22, true));
+    Wire other = navCall(kSetVisibility, setVisibility(22, true));
     k.onMessage(other.v, 2500);                               // nor another instance switched on
     k.tick(7499);
     assert(k.status() == kNavActive);
@@ -630,13 +632,13 @@ static void testNavWithoutRoute() {
     Status s;
     assert(k.status() == kReady && k.takeStatusChange(s) && s == kReady);
 
-    Wire dist = navTextAnswer(3, "400");
+    Wire dist = navTextCall(3, "400");
     k.onMessage(dist.v, 10000);                               // a route's text: on screen, frame-on never seen
     k.tick(200000);
     assert(k.status() == kNavActive && k.msUntilDeadline(200000) == 0xFFFFFFFFu);
-    Wire off = navAnswer(kSetVisibility, setVisibility(kFrame, false));
+    Wire off = navCall(kSetVisibility, setVisibility(kFrame, false));
     k.onMessage(off.v, 201000);
-    Wire clear5 = navAnswer(kRemoveAllItems, removeAllItems(5));
+    Wire clear5 = navCall(kRemoveAllItems, removeAllItems(5));
     k.onMessage(clear5.v, 204000);                            // the navigation clearing up: quiet starts again
     k.onMessage(empty.v, 204000);
     k.tick(208999);
@@ -644,7 +646,7 @@ static void testNavWithoutRoute() {
     k.tick(209000);
     assert(k.status() == kReady);
 
-    Wire poly = navAnswer(kAddPolygon, addPolygon(6, 0, kPolygon, std::vector<Point>(3)));
+    Wire poly = navCall(kAddPolygon, addPolygon(6, 0, kPolygon, std::vector<Point>(3)));
     k.onMessage(poly.v, 300000);                              // drawing alone is a route too (after the release)
     k.tick(400000);
     assert(k.status() == kNavActive);
@@ -654,14 +656,14 @@ static void testNavWithoutRoute() {
 // on screen again, so we are released after the quiet. Frame-on is, and drawing after it holds us again.
 static void testCleanUpAfterFrameOff() {
     Core k = readyCore();
-    Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    Wire on = navCall(kSetVisibility, setVisibility(kFrame, true));
     k.onMessage(on.v, 1000);
     assert(k.status() == kNavActive);
-    Wire off = navAnswer(kSetVisibility, setVisibility(kFrame, false));
+    Wire off = navCall(kSetVisibility, setVisibility(kFrame, false));
     k.onMessage(off.v, 50000);
-    Wire swap = navAnswer(kSwitchVisibility, switchVisibility(5, 6));
+    Wire swap = navCall(kSwitchVisibility, switchVisibility(5, 6));
     k.onMessage(swap.v, 51000);                               // clean-up: back to the buffer it leaves on show
-    Wire status = navTextAnswer(7, "1");
+    Wire status = navTextCall(7, "1");
     k.onMessage(status.v, 52000);                             // a text on another instance
     k.tick(56999);
     assert(k.status() == kNavActive);
@@ -671,7 +673,7 @@ static void testCleanUpAfterFrameOff() {
     k.onMessage(on.v, 60000);                                 // the next route
     k.onMessage(off.v, 61000);
     k.onMessage(on.v, 62000);                                 // frame on again: on screen
-    Wire dist = navTextAnswer(3, "400");
+    Wire dist = navTextCall(3, "400");
     k.onMessage(dist.v, 63000);
     k.tick(200000);
     assert(k.status() == kNavActive);
@@ -691,7 +693,7 @@ static void testLateErrorAfterTakeover() {
         assert(k.submit(batchOf(2), 0) == kQueued);
         most::Msg m0, m1;
         assert(k.next(0, m0) && k.next(0, m1));
-        Wire nav = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+        Wire nav = navCall(kSetVisibility, setVisibility(kFrame, true));
         k.onMessage(nav.v, 10);
         assert(k.status() == kNavActive && k.stats().batchesDropped == 1);
         Wire e(kHost, kSelf, m0.fkt, most::kOpErrorAck, err);
@@ -709,12 +711,12 @@ static void testLateErrorAfterTakeover() {
     assert(k.submit(batchOf(1), 0) == kQueued);
     most::Msg m;
     assert(k.next(0, m));
-    Wire nav = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    Wire nav = navCall(kSetVisibility, setVisibility(kFrame, true));
     k.onMessage(nav.v, 10);
     Wire a = answer(m);
     k.onMessage(a.v, 20);
     assert(k.stats().strays == 1 && k.status() == kNavActive);
-    Wire off = navAnswer(kSetVisibility, setVisibility(kFrame, false));
+    Wire off = navCall(kSetVisibility, setVisibility(kFrame, false));
     k.onMessage(off.v, 30);
     k.tick(5030);
     assert(k.status() == kReady);
@@ -1017,8 +1019,8 @@ static void testOnClient() {
 
     // The route: the navigation's traffic reaches the terminal.
     most::Msg nav;
-    nav.txType = 0; nav.varTag = 2; nav.varVal = 0; nav.dst = kNav; nav.src = kHost; nav.fblock = 0x82; nav.inst = 0;
-    nav.fkt = kRemoveAllItems; nav.opType = most::kOpResultAck; nav.hdrTag = 0;
+    nav.txType = 0; nav.varTag = 2; nav.varVal = 0; nav.dst = kHost; nav.src = kNav; nav.fblock = 0x82; nav.inst = 0;
+    nav.fkt = kRemoveAllItems; nav.opType = most::kOpStartResultAck; nav.hdrTag = 0;
     nav.data = removeAllItems(7);
     deliver(nav);
     assert(t.status() == kNavActive);
