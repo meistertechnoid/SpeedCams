@@ -9,6 +9,24 @@ HERE = Path(__file__).resolve().parent
 RHMI = HERE.parents[1] / "rhmiapp"
 
 
+def menu_text_file(lang):
+    if lang == "ru":
+        return RHMI / "menu030.txt"
+    if lang == "de":
+        return RHMI / "menu030_de.txt"
+    return RHMI / "menu030_en.txt"
+
+
+def write_texts_db(path, camera_demo):
+    with ZipFile(path, "w", ZIP_DEFLATED) as texts:
+        for lang in ("ru", "de", "en-UK", "en-US"):
+            labels = f"100000={lang}\n1=SpeedCam\n"
+            labels += "".join(f"{100+i}=SpeedCam {i}\n" for i in range(60))
+            if camera_demo:
+                labels += menu_text_file(lang).read_text('utf8').strip() + '\n'
+            texts.writestr(lang + ".txt", labels)
+
+
 def build(out, *, emulator_title=False, camera_demo=False, render_test=False, layout=None, trace=False, mismatch=False, recovery=False, gps=None):
     flags = ['-DSPEEDCAM_RECOVERY_TEST'] if recovery else []
     if emulator_title:
@@ -66,13 +84,7 @@ def build(out, *, emulator_title=False, camera_demo=False, render_test=False, la
         out / "SpeedCam_ALL_Images.zip", "w", ZIP_DEFLATED
     ) as images:
         images.writestr("55001.png", (RHMI.parent / "assets/icons/55001.png").read_bytes())
-    with ZipFile(out / "SpeedCam_ALL_Texts.zip", "w", ZIP_DEFLATED) as texts:
-        for lang in ("ru", "de", "en-UK", "en-US"):
-            labels = f"100000={lang}\n1=SpeedCam\n"
-            labels += "".join(f"{100+i}=SpeedCam {i}\n" for i in range(60))
-            if camera_demo:
-                labels += (RHMI / 'menu030.txt').read_text('utf8').strip()+'\n'
-            texts.writestr(lang + ".txt", labels)
+    write_texts_db(out / "SpeedCam_ALL_Texts.zip", camera_demo)
 
 
 if __name__ == "__main__":

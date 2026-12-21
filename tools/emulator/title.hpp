@@ -9,6 +9,8 @@
 #endif
 #include "../../rhmiapp/diagnostics.hpp"
 #include "../../rhmiapp/pad_order.hpp"
+#include "../../rhmiapp/localization.hpp"
+#include "../../rhmiapp/camera_kinds.hpp"
 
 namespace speedcam {
 typedef unsigned Word;
@@ -46,12 +48,12 @@ static const Word *findNode(Word root, Word key, Word mask = ~0u) {
     return 0;
 }
 
-static bool readOrder(Word *manager, Order &order, Word previous) {
+static bool readOrder(Word *manager, Order &order, Word previous, bool appendMissing=false) {
     const Word *current = findNode(manager[10], mainMenu);
     if (!current) return false;
     const Word begin=current[5], end=current[6];
     if (!begin || end<=begin || end>current[7] || (begin|end)%sizeof(Word)) return false;
-    return order.read(reinterpret_cast<const Word *>(begin),(end-begin)/sizeof(Word),previous);
+    return order.read(reinterpret_cast<const Word *>(begin),(end-begin)/sizeof(Word),previous,appendMissing);
 }
 
 static void applyOrder(Word *manager, Order &order) {
@@ -301,7 +303,15 @@ static bool reconcile(bool initial) {
     if (node && (!pad || (pad[0]!=originalTable && pad[0]!=reinterpret_cast<Word>(dispatch+2))))
         return failure("foreign-3801");
     Order order;
-    if (!readOrder(manager,order,lastPosition)) return failure("order");
+    // Insert after the tile that currently owns menu focus, so adding ours
+    // never shifts the focused tile and leaves two tiles highlighted at boot.
+    Word anchor=lastPosition;
+    bool appendMissing=false;
+    if(manager[21]==mainMenu && manager[22] && manager[22]!=speedCam) {
+        anchor=manager[22];
+        appendMissing=true;
+    }
+    if (!readOrder(manager,order,anchor,appendMissing)) return failure("order");
     scdiag::log("probe fid=%u owner=%d count=%u",focus,pad!=0,order.count);
     logOrder(order);
 #ifdef SPEEDCAM_RECOVERY_TEST
@@ -447,25 +457,30 @@ struct CameraView {
 static CameraView live() {
     CameraView v={};
     const gps::Sample &s=gps::sample;
-    v.type=!gps::alive?"Нет связи с GPS":s.valid?"Скорость GPS":"Поиск GPS";
-    if(s.valid && s.type>0 && s.type<=5) {
-        static const char *names[]={"","Контроль скорости","Перекрёсток","Красный сигнал","Контроль участка","Мобильная камера"};
-        v.type=s.warning?"Превышение!":names[s.type];
+    v.type=!gps::alive?loc::tr("Нет связи с GPS","No GPS connection","Keine GPS-Verbindung"):
+          s.valid?loc::tr("Скорость","Speed","Geschwindigkeit"):
+                  loc::tr("Поиск GPS","Searching GPS","GPS-Suche");
+    if(s.valid && nbt::cameras::kindValid(s.type)) {
+        const char *name=nbt::cameras::kindRu(s.type);
+        if(loc::current()==loc::EN) name=nbt::cameras::kindEn(s.type);
+        else if(loc::current()==loc::DE) name=nbt::cameras::kindDe(s.type);
+        v.type=s.warning?loc::tr("Превышение!","Over-speed!","Überschreitung!"):name;
         v.warning=s.warning;
         if(s.limit) sprintf(v.main,s.warning?"! %d":"%d",s.limit);
         else strcpy(v.main,"--");
-        sprintf(v.range,"%d м",s.metres);
-        if(s.kmh>=0) sprintf(v.speed,"Скорость %d км/ч",s.kmh);
-        else strcpy(v.speed,"Скорость --");
+        sprintf(v.range,"%d %s",s.metres,loc::tr("м","m","m"));
+        if(s.kmh>=0) sprintf(v.speed,loc::tr("Скорость %d км/ч","Speed %d km/h","Tempo %d km/h"),s.kmh);
+        else strcpy(v.speed,loc::tr("Скорость --","Speed --","Tempo --"));
         return v;
     }
-    if(s.valid && s.disabled) v.type="Оповещения выкл.";
-    else if(s.valid && !s.count) v.type="Нет базы камер";
+    if(s.valid && s.disabled) v.type=loc::tr("Оповещения выкл.","Warnings off","Warnungen aus");
+    else if(s.valid && !s.count) v.type=loc::tr("Нет базы камер","No camera database","Keine Kamera-Datenbank");
     strcpy(v.main,"--");
-    if(s.valid && s.kmh>=0) sprintf(v.main,"%d",s.kmh);
-    strcpy(v.range,"км/ч");
-    if(s.valid && s.course>=0) sprintf(v.speed,"Курс %d°",s.course);
-    else strcpy(v.speed,"Курс --");
+    if(gps::alive && s.kmh>=0) sprintf(v.main,"%d",s.kmh);
+    strcpy(v.range,loc::tr("км/ч","km/h","km/h"));
+    if(s.haveHeading) sprintf(v.speed,loc::tr("Курс %d°","Course %d°","Kurs %d°"),s.compass);
+    else if(s.valid && s.course>=0) sprintf(v.speed,loc::tr("Курс %d°","Course %d°","Kurs %d°"),s.course);
+    else strcpy(v.speed,loc::tr("Курс --","Course --","Kurs --"));
     return v;
 }
 #else
@@ -473,18 +488,19 @@ static CameraView demo(Word tick) {
     CameraView v = {};
     Word phase = tick % 24;
     if (prefs::get(0)) {
-        v.type="Оповещения выкл.";
+        v.type=loc::tr("Оповещения выкл.","Warnings off","Warnungen aus");
         strcpy(v.main,"--");
-        strcpy(v.range,"Демо");
+        strcpy(v.range,loc::tr("Демо","Demo","Demo"));
     } else if (phase < 3) {
-        v.type = "Поиск GPS";
+        v.type = loc::tr("Поиск GPS","Searching GPS","GPS-Suche");
         strcpy(v.main, "GPS");
-        strcpy(v.range, "Ждём сигнал");
+        strcpy(v.range, loc::tr("Ждём сигнал","Waiting for signal","Warte auf Signal"));
     } else if (phase < 6 || phase >= 21) {
-        v.type = phase < 6 ? "Камер нет" : "Нет базы камер";
+        v.type = phase < 6 ? loc::tr("Камер нет","No cameras","Keine Kameras"):
+                            loc::tr("Нет базы камер","No camera database","Keine Kamera-Datenbank");
         sprintf(v.main, "%u", 48 + phase % 4);
-        strcpy(v.range, "км/ч");
-        if (phase >= 21) strcpy(v.speed, "Загрузите базу");
+        strcpy(v.range, loc::tr("км/ч","km/h","km/h"));
+        if (phase >= 21) strcpy(v.speed, loc::tr("Загрузите базу","Load database","Datenbank laden"));
     } else {
         const bool zone = phase >= 15;
         Word limit = zone ? 80 : 60;
@@ -494,20 +510,22 @@ static CameraView demo(Word tick) {
         unsigned distance=zone ? (21-phase)*100 : (15-phase)*50;
         unsigned range=ranges[prefs::get(1)], kind=prefs::get(3);
         if (distance>range || (zone && kind==1) || (!zone && kind==2)) {
-            v.type="Камер нет";
+            v.type=loc::tr("Камер нет","No cameras","Keine Kameras");
             sprintf(v.main,"%u",speed);
-            strcpy(v.range,"км/ч");
+            strcpy(v.range,loc::tr("км/ч","km/h","km/h"));
             return v;
         }
         v.warning = speed > limit + prefs::thresholds[prefs::get(2)];
-        v.type = zone ? "Средняя скорость" : v.warning ? "Превышение!" : "Контроль скорости";
+        v.type = zone ? loc::tr("Средняя скорость","Average speed","Durchschnitt"):
+                 v.warning ? loc::tr("Превышение!","Over-speed!","Überschreitung!"):
+                             loc::tr("Контроль скорости","Speed control","Geschwindigkeitskontrolle");
         sprintf(v.main, v.warning ? "! %u" : "%u", limit);
         unsigned filled=0;
         while (filled<6 && (6-filled)*range>distance*6) ++filled;
         char bar[]="......";
         for(unsigned j=0;j<filled;++j) bar[j]='|';
-        sprintf(v.range, "%u м  %s", distance,bar);
-        sprintf(v.speed, "%s%u км/ч", zone ? "Средняя " : "Скорость ",speed);
+        sprintf(v.range, "%u %s  %s", distance,loc::tr("м","m","m"),bar);
+        sprintf(v.speed, "%s%u %s", zone ? loc::tr("Средняя ","Average ","Durchschnitt ") : loc::tr("Скорость ","Speed ","Tempo "),speed,loc::tr("км/ч","km/h","km/h"));
     }
     return v;
 }
@@ -572,7 +590,11 @@ struct UiTimer {
     void fire(unsigned key,unsigned,unsigned short) {
         if (!id || key!=unsigned(id)) return;
         ++step;
+#ifdef SC_LIVE
+        if (blocked) return;
+#else
         if (blocked || (ready && step%2)) return;
+#endif
         if (step%120==0) scdiag::log("heartbeat ready=%d visible=%d fid=%u",ready,visible,boundFocus);
         if (maintain()) update((step+1)/2);
     }
