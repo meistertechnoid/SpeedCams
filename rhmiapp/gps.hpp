@@ -30,10 +30,23 @@ struct Sample {
     };
     unsigned nearbyCount,nearbyTotal;
     Nearby nearby[nearbyCapacity];
+    // Last WAV playback attempt (automatic over-speed signal; no coordinates or media content).
+    unsigned soundState, soundStamp, soundWrites, soundMs, soundEvent, soundVolume;
     // Camera database management state (source and last add/update/delete operation).
     unsigned dbSource, dbOp, dbOpStamp, dbOpResult;
     unsigned daemonPid;
     unsigned check;
+};
+enum SoundState {
+    SOUND_NONE = 0,
+    SOUND_RUNNING = 1,
+    SOUND_OK = 2,
+    SOUND_UNAVAILABLE = 3,
+    SOUND_FAILED = 4
+};
+enum SoundEvent {
+    SOUND_EVENT_NONE = 0,
+    SOUND_EVENT_OVERSPEED = 2
 };
 enum DbSource {
     DB_SOURCE_NONE = 0,

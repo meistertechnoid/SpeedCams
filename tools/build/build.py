@@ -29,7 +29,7 @@ def build(out, *, emulator_title=False, camera_demo=False, render_test=False, la
     if gps:
         flags.append('-DSC_LIVE')
         if gps=='route': flags.append('-DSC_USB_TEST')
-        subprocess.run('qcc -Vgcc_ntoarmv7le_gpp -O2 -Wall -D_QNX_SOURCE -march=armv7-a -mfpu=vfpv3 -mfloat-abi=softfp -Idaemon/vendor -Idaemon daemon/main.cpp daemon/vendor/cluster/hud_terminal.cpp daemon/vendor/car/gps.cpp daemon/vendor/car/geoid.cpp daemon/cameras/camera_database.cpp daemon/cameras/camera_tracker.cpp daemon/vendor/most/client.cpp daemon/vendor/dsi_client.cpp -lm'.split() +
+        subprocess.run('qcc -Vgcc_ntoarmv7le_gpp -O2 -Wall -D_QNX_SOURCE -march=armv7-a -mfpu=vfpv3 -mfloat-abi=softfp -Idaemon/vendor -Idaemon daemon/main.cpp daemon/sound_test.cpp daemon/vendor/cluster/hud_terminal.cpp daemon/vendor/car/gps.cpp daemon/vendor/car/geoid.cpp daemon/cameras/camera_database.cpp daemon/cameras/camera_tracker.cpp daemon/vendor/most/client.cpp daemon/vendor/dsi_client.cpp -lm'.split() +
                        (['-DSC_ROUTE_TEST'] if gps=='route' else []) +
                        ['-o',str(out.resolve()/'nbt-speedcamsd')],cwd=RHMI.parent,check=True)
     subprocess.run([
