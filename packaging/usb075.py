@@ -1,0 +1,90 @@
+"""Package only verified QNX binaries and companion resources for 0.7.5."""
+from pathlib import Path
+from zipfile import ZipFile, ZipInfo
+import hashlib
+import importlib.util
+import sys
+import zipfile
+
+from package import crc
+
+here = Path(__file__).resolve().parent
+root = here.parent
+bundle = root / 'build/SpeedCam'
+full = root / 'build/SpeedCam-full'
+if not bundle.is_dir():
+    raise SystemExit('Build the production bundle first: python -B tools/build/build.py')
+
+plugin_files = [
+    'libSpeedCam.so',
+    'SpeedCam.xml',
+    'SpeedCam.manifest',
+    'SpeedCam.pba',
+    'SpeedCam_ALL_Images.zip',
+    'SpeedCam_ALL_Texts.zip',
+]
+data = {}
+for name in plugin_files:
+    data['plugin/' + name] = (bundle / name).read_bytes()
+data['nbt-speedcamsd'] = (bundle / 'nbt-speedcamsd').read_bytes()
+
+# Verify that the exact production bundle requested by the plan is packaged.
+pba = data['plugin/SpeedCam.pba']
+if hashlib.sha256(pba).hexdigest() != 'dcbbd5110ed1bd62c3ba9c1ad71d4b8881c0fed8116640b49860720639743fcf':
+    raise SystemExit('SpeedCam.pba does not match the verified production layout')
+xml = data['plugin/SpeedCam.xml'].decode('utf-8')
+if 'insertStateID="1"' not in xml or 'insertAfterFocusID="7599"' not in xml:
+    raise SystemExit('SpeedCam.xml is not the patched production layout')
+if b'ABI resolved' not in data['plugin/libSpeedCam.so']:
+    raise SystemExit('libSpeedCam.so is not a production QNX build')
+if b'/opt/speedcam/nbt-speedcamsd' not in data['plugin/libSpeedCam.so']:
+    raise SystemExit('libSpeedCam.so has no daemon path')
+if b'/opt/speedcam/cameras.txt' not in data['nbt-speedcamsd']:
+    raise SystemExit('nbt-speedcamsd has no database path')
+if b'daemon 0.7.5' not in data['nbt-speedcamsd']:
+    raise SystemExit('nbt-speedcamsd is not version 0.7.5')
+
+spec = importlib.util.spec_from_file_location('speedcam_build', root / 'tools/build/build.py')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+bid = mod.build_id().encode()
+if bid not in data['plugin/libSpeedCam.so'] or bid not in data['nbt-speedcamsd']:
+    raise SystemExit('shared build ID is missing from the binaries')
+
+# The 0.7.5 release keeps the verified 0.7.0 database (13.12.2026, 74096 points).
+# It is in the verified 0.7.0 archive; fall back to the verified working copy.
+db_source = None
+old_zip = root / 'build/SpeedCam-0.7.0-USB.zip'
+if old_zip.is_file():
+    with ZipFile(old_zip) as z:
+        db_source = z.read('SpeedCam-0.7.0/cameras.txt')
+if db_source is None:
+    candidate = root / 'build/_verify063/SpeedCam-0.6.3/cameras.txt'
+    if candidate.is_file():
+        db_source = candidate.read_bytes()
+if db_source is None or len(db_source) != 2972395 or hashlib.sha256(db_source).hexdigest() != '37e14f891ec5f9ab16c01a78c38aa1f35de7828582c3b530e2fd6d809aa920ed' or b'590096,' not in db_source:
+    raise SystemExit('verified 0.7.0 camera database is missing or changed')
+data['cameras.txt'] = db_source
+
+wav = (root / 'assets/sounds/bell.wav').read_bytes()
+if len(wav) != 71618 or not wav.startswith(b'RIFF') or wav[8:12] != b'WAVE' or hashlib.sha256(wav).hexdigest() != '349dbdd6681633e814d69af0ce504e51dcc243e2fd673aaf45193ea2eb801bbf':
+    raise SystemExit('bell.wav is missing or changed')
+data['bell.wav'] = wav
+
+checks = '\n'.join(f'{crc(b)} {len(b)} {Path(f).name}' for f, b in data.items())
+manual = 'UPDATE-0.7.5.md'
+data[manual] = (here / 'manual075.in').read_text('utf8').replace('@CHECKS@', checks).encode()
+(here / manual).write_bytes(data[manual])
+data['DATABASE-NOTICE.md'] = (here / 'DATABASE-075.md').read_bytes()
+data['SOUND-NOTICE.md'] = (here / 'SOUND-NOTICE.md').read_bytes()
+data['CC0-1.0.txt'] = (root / 'assets/sounds/CC0-1.0.txt').read_bytes()
+data['LICENSE.md'] = (root / 'LICENSE.md').read_bytes()
+data['SHA256SUMS'] = ''.join(hashlib.sha256(b).hexdigest() + '  ' + f + '\n' for f, b in data.items()).encode()
+out = root / 'build/SpeedCam-0.7.5-USB.zip'
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    for f, b in data.items():
+        info = ZipInfo('SpeedCam-0.7.5/' + f, date_time=(2026, 12, 20, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        z.writestr(info, b)
+print(out)
+print('sha256', hashlib.sha256(out.read_bytes()).hexdigest())

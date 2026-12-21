@@ -37,13 +37,13 @@ echo $?
 Требуется код 0. Сверьте контрольные суммы и размеры: `new.so` соответствует `libSpeedCam.so`, `new-daemon` — `nbt-speedcamsd`.
 
 ~~~text
-3418816313 74047 libSpeedCam.so
-246157057 259268 nbt-speedcamsd
+2100246488 75567 libSpeedCam.so
+2884586967 259276 nbt-speedcamsd
 1889154949 557 SpeedCam.manifest
 93808353 3231 SpeedCam.pba
-3248879115 11904 SpeedCam.xml
-2178226570 1006 SpeedCam_ALL_Images.zip
-306448290 5544 SpeedCam_ALL_Texts.zip
+2881386334 12964 SpeedCam.xml
+1028408905 20748 SpeedCam_ALL_Images.zip
+575885702 5578 SpeedCam_ALL_Texts.zip
 1074319257 408372 cameras.txt
 ~~~
 
