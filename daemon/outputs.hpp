@@ -61,7 +61,9 @@ struct Outputs {
         } else if(!s.valid || s.disabled) {a=Alert();s.warning=0;}
         s.type=a.type;s.limit=a.limit;s.id=a.id;s.metres=a.metres;
         int bits=a.active()?mask(o,prefs::get(4)!=0,test,s.warning):0;
-        cluster.update(a,bits,test==Take || o.v[Priority]);
+        unsigned groups=(bits&1?ElemSign:0)|(bits&2?ElemType|ElemDistance:0)|
+                        (bits&4?ElemIcon:0)|(bits&8?ElemScale:0);
+        cluster.update(a,groups,(test==Take || o.v[Priority])?ModePriority:ModeAdaptive);
         ClusterDiag cd=cluster.diagnostics();
         s.cwbState=cd.state;s.cwbWanted=cd.wanted;s.cwbMask=cd.mask;s.cwbPriority=cd.priority;
         s.cwbShared=cd.shared;s.cwbBorrowed=cd.borrowed;s.cwbResult=cd.result;

@@ -68,6 +68,96 @@ namespace hudterm {
 enum Status { kOffline, kReady, kNavActive, kFailed };
 const char* statusName(Status s);
 
+struct ForeignInfo {
+    uint16_t src, dst, fkt, handle;
+    ForeignInfo() : src(0), dst(0), fkt(0), handle(0) {}
+};
+
+// Per-handle diagnostics. The terminal is shared with the factory navigation
+// and other apps, so every buffer keeps its last observed visibility, owner,
+// operation role/stage and preparing-next-frame flag.
+enum FieldRole {
+    kFieldNone = 0, kFieldSpeedCam = 1, kFieldFactoryNav = 2, kFieldResponse = 3,
+    kFieldCopy = 4, kFieldError = 5, kFieldQuery = 6, kFieldIndirect = 7
+};
+enum FieldOwner { kOwnerNone = 0, kOwnerSpeedCam = 1, kOwnerFactoryNav = 2 };
+enum FieldStage {
+    kStageNone = 0, kStageQueued = 1, kStageSent = 2, kStageAck = 3,
+    kStageReleased = 4, kStageRefused = 5, kStageOverwrite = 6
+};
+enum PreparingOwner { kPrepareNone = 0, kPrepareSpeedCam = 1, kPrepareForeign = 2, kPrepareUnknown = 3 };
+enum ClearResult {
+    kClearNone = 0, kClearAck = 1, kClearQueueEmpty = 2, kClearRefused = 3,
+    kClearLinkLost = 4, kClearTimeout = 5, kClearCancelled = 6, kClearAmbiguous = 7
+};
+const char* clearResultName(ClearResult r);
+
+struct FieldState {
+    uint32_t stamp;
+    uint16_t lastFkt;
+    uint8_t visible;    // 0 unknown, 1 hidden, 2 shown
+    uint8_t owner;      // FieldOwner
+    uint8_t role;       // FieldRole of the last observed message
+    uint8_t stage;      // FieldStage
+    uint8_t preparing;  // hidden buffer has content ready for the next frame (compat)
+    uint8_t conflict;   // foreign write touched an owned field
+    uint8_t preparingOwner; // PreparingOwner
+    uint8_t indirectBlocked;
+    uint8_t permission;     // explicit navigation permission for a hidden pair
+    uint8_t releaseConfirmed;
+    uint32_t prepareId;
+    uint32_t prepareEpoch;
+    uint32_t prepareAlertId;
+    FieldState() : stamp(0), lastFkt(0), visible(0), owner(kOwnerNone), role(kFieldNone),
+                   stage(kStageNone), preparing(0), conflict(0), preparingOwner(kPrepareNone),
+                   indirectBlocked(0), permission(0), releaseConfirmed(0), prepareId(0),
+                   prepareEpoch(0), prepareAlertId(0) {}
+};
+
+enum GroupResult {
+    kGroupResultNone = 0,
+    kGroupResultConfirmed = 1,
+    kGroupResultRefused = 2,
+    kGroupResultCancelled = 3,
+    kGroupResultReplaced = 4,
+    kGroupResultTimeout = 5,
+    kGroupResultAmbiguous = 6
+};
+struct GroupEvent {
+    uint32_t seq, updateId, alertId, groupEpoch;
+    uint8_t group;    // logical group bit mask
+    uint8_t result;   // GroupResult
+    GroupEvent() : seq(0), updateId(0), alertId(0), groupEpoch(0), group(0), result(kGroupResultNone) {}
+};
+
+// Coherent rights and field snapshot handed to Cluster by one Port call.
+struct TerminalSnapshot {
+    unsigned sharedMask;      // logical groups with a confirmed ordinary right
+    unsigned ownedMask;       // logical groups granted by priority takeover
+    unsigned blockedMask;     // union of temporary prohibitions (groups, bit 32 frame)
+    unsigned pendingMask;     // groups with queued/in-flight operations
+    unsigned confirmedMask;   // groups with confirmed SpeedCam content
+    unsigned unknownMask;     // state is unknown (after wake/link change)
+    unsigned indirectBlockedMask;
+    unsigned foreignPreparingMask;
+    unsigned backoffMask;
+    unsigned blockReasons[5];
+    uint32_t connectionEpoch;
+    uint32_t groupEpoch[5];
+    uint32_t alertId;
+    unsigned overflowMask;    // ambiguous-key table overflow blocks
+    FieldState frame;         // 0x17
+    std::vector<GroupEvent> events;
+    Status status;
+    bool linkUp, failed, navActive;
+    TerminalSnapshot() : sharedMask(0), ownedMask(0), blockedMask(0), pendingMask(0), confirmedMask(0),
+                         unknownMask(0), indirectBlockedMask(0), foreignPreparingMask(0), backoffMask(0),
+                         connectionEpoch(0), alertId(0), overflowMask(0), status(kOffline), linkUp(false),
+                         failed(false), navActive(false) {
+        for (int i = 0; i < 5; ++i) { blockReasons[i] = 0; groupEpoch[i] = 0; }
+    }
+};
+
 struct Config {
     HandleSet handles;       // the only handles calls may use
     int navFrame;            // the factory navigation's frame instance: SetVisibility(navFrame, 0) ends a route
@@ -88,7 +178,7 @@ struct Config {
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
-enum Slot { kSlotMain = 0, kSlotRoute, kSlotLanes, kSlotThen, kSlotBufferTest, kSlotCount, kSlotAll = 255 };
+enum Slot { kSlotMain = 0, kSlotRoute, kSlotLanes, kSlotThen, kSlotBufferTest, kSlotRelease, kSlotCount, kSlotAll = 255 };
 
 struct Batch {
     std::string label;       // for the log
@@ -96,8 +186,10 @@ struct Batch {
     bool full;               // redraws everything of its slot: may replace that slot's waiting batch
     uint8_t slot;            // Slot; kSlotAll (a clear) replaces every waiting batch
     int testWidth, testHeight;
-    Batch() : full(false), slot(kSlotMain), testWidth(0), testHeight(0) {}
-    explicit Batch(const char* l, bool f = false, uint8_t s = kSlotMain) : label(l), full(f), slot(s), testWidth(0), testHeight(0) {}
+    bool isRelease;
+    uint32_t releaseSerial;
+    Batch() : full(false), slot(kSlotMain), testWidth(0), testHeight(0), isRelease(false), releaseSerial(0) {}
+    explicit Batch(const char* l, bool f = false, uint8_t s = kSlotMain) : label(l), full(f), slot(s), testWidth(0), testHeight(0), isRelease(false), releaseSerial(0) {}
     void add(uint16_t fkt, const std::vector<uint8_t>& p, bool afterReplies = false, bool allowTimeout = false) {
         calls.push_back(Call(fkt, p, afterReplies, allowTimeout));
     }
@@ -117,6 +209,9 @@ struct TerminalStats {
     uint32_t calls, answers, copies, strays, navMsgs, timeouts, errors, lateErrors;
     uint32_t remeasures;     // the guidance moved (kGuidanceMovedFkt): the picture buffer asked again
     uint32_t slow;           // answers later than copyMs
+    uint32_t navCommands, navQueries, queries, foreignResponses, indirects, foreignCopies;
+    uint32_t ambiguous, ambiguousOverflow, accessRefused, skipped;
+    uint32_t releaseAck, releaseRefused, releaseAmbiguous, releaseTimeout, releaseLinkLost, releaseCancelled;
 };
 
 class Core {
@@ -131,15 +226,34 @@ public:
     void guidanceMoved(const most::View& m);  // the cluster's kGuidanceMovedFkt: on a new place, measure again
     unsigned borrow(unsigned wanted,uint32_t now);
     bool claim(uint32_t now);                 // a new guidance of ours: a quiet navigation's HUD is ours (Port)
+    // SpeedCam priority: take only the requested groups over while another app keeps sending.
+    bool takeover(uint32_t now);              // legacy: all main groups
+    unsigned takeover(unsigned mask, uint32_t now);
+    void releaseOwnership();
+    void releaseOwnership(unsigned mask, uint32_t now);
+    bool owned() const { return ownedMask_ != 0; }
+    // Logical element bits: 1 sign, 2 type, 4 distance pair 0x1b/0x1c, 8 icon 0x1f/0x20, 16 scale 0x23/0x24.
+    // Bit 32 frame 0x17, bit 64 other hidden foreign fields (0x19/0x1d/0x1e/0x35).
+    unsigned takeOverwrites();
+    ForeignInfo foreign() const { return foreign_; }
+    FieldState fieldState(uint16_t handle) const;
+    bool fieldOwnedBySpeedCam(uint16_t handle) const;
     void reset(uint32_t now);                 // leave kFailed
+    void setAlertId(uint32_t id, uint32_t now);
+    void resetBackoff(uint32_t now);
+    TerminalSnapshot snapshot(uint32_t now) const;
 
     SubmitResult submit(const Batch& b, uint32_t now);
 
     // The next message to send, if any, already counted as in flight. After a failed send, sendFailed().
     bool next(uint32_t now, most::Msg& out, bool* native = NULL);
-    void identityChanged(); // discard native-bar proof, retain legacy geometry and re-arm its one-shot probe
+    void identityChanged(bool initial = false); // discard native-bar proof; wake/identity change leaves fields unknown
     uint32_t nativeGeneration() const { return nativeGeneration_; }
     bool nativeSendAllowed(const most::Msg& actual, uint32_t generation, uint32_t now);
+    // Final permission check for a SpeedCam command. Runs under HudTerminal::lock_ (the guard's send
+    // lock is held by most::Client). On false the command is removed from the queue and marked refused.
+    bool sendAllowed(const most::Msg& actual, uint32_t now);
+    void sendRefused(const most::Msg& actual, uint32_t now);
     void requestNativeRestore(uint32_t now);   // stop()/detach: put the hidden native bars back, best effort
     bool nativeRestorePending() const { return restoreDue_ || sendingRestore_; }
     // The calls that put the native strips back (21/22, true): a send of one that fails is never a terminal failure.
@@ -148,6 +262,11 @@ public:
     }
     void nativeNotSent(const most::Msg& m, uint32_t stamp, uint32_t now);
     void sendFailed(uint32_t now);
+
+    // Group cleanup with an explicit result per group (ACK, refused, timeout, link lost, cancelled, ambiguous).
+    uint32_t submitRelease(unsigned mask, const Batch& b, uint32_t now);
+    bool releaseResult(uint32_t serial, uint8_t& result, uint32_t& ambiguous) const;
+    void cancelReleases(uint32_t now);
 
     Status status() const { return status_; }
     bool busy() const { return haveCurrent_ || !pending_.empty(); }
@@ -170,33 +289,203 @@ public:
     TerminalStats stats() const { return stats_; }
 
 private:
-    struct InFlight { uint16_t fkt, handle; uint32_t sentMs, testTag; bool allowTimeout; };
+    struct InFlight {
+        uint16_t fkt, handle, handle2;
+        uint32_t sentMs, testTag;
+        bool allowTimeout;
+        bool sent;                // guard allowed the actual transmission
+        uint8_t group;            // element bit mask (1..32/64)
+        uint32_t groupEpoch;
+        uint32_t alertId;
+        uint32_t updateId;
+        uint32_t releaseSerial;
+        uint32_t recentId;
+        std::vector<uint8_t> payload; // normalized response payload used for matching
+        std::vector<uint8_t> raw;     // original sent payload
+        FieldState before[2];
+        FieldState after[2];
+        uint16_t beforeHandle[2];
+        uint32_t provisionalStamp[2];
+        uint8_t touched[2];
+        InFlight() : fkt(0), handle(0), handle2(0), sentMs(0), testTag(0), allowTimeout(false), sent(false),
+                     group(0), groupEpoch(0), alertId(0), updateId(0), releaseSerial(0), recentId(0) {
+            beforeHandle[0] = beforeHandle[1] = 0; provisionalStamp[0] = provisionalStamp[1] = 0;
+            touched[0] = touched[1] = 0;
+        }
+    };
+    struct ForeignCmd {
+        uint16_t src, dst, fkt, handle, handle2;
+        uint8_t op;
+        uint32_t stamp;
+        std::vector<uint8_t> payload; // normalized echoed payload
+    };
+    struct AmbiguousKey {
+        uint16_t fkt, handle, handle2;
+        uint8_t group;
+        bool broad;               // observed key is only fkt+handle (no distinguishable payload)
+        uint32_t stamp;
+        std::vector<uint8_t> payload; // normalized when !broad
+    };
+    struct ReleaseCall {
+        uint16_t fkt, handle, handle2;
+        uint8_t group;
+        bool acked, refused, ambiguous, sent;
+        std::vector<uint8_t> payload;
+        ReleaseCall() : fkt(0), handle(0), handle2(0), group(0), acked(false), refused(false),
+                        ambiguous(false), sent(false) {}
+    };
+    struct ReleaseRec {
+        uint32_t serial, generation, startMs, ambiguous;
+        unsigned mask;
+        uint8_t result;
+        bool finished;
+        std::vector<ReleaseCall> calls;
+        ReleaseRec() : serial(0), generation(0), startMs(0), ambiguous(0), mask(0),
+                       result(kClearNone), finished(false) {}
+    };
+    struct IndirectEvent {
+        uint32_t id, stamp;
+        uint16_t handle, handle2, fkt, peer;
+        uint8_t group;
+        // pendingCopy is a provisional copy-proof event: it tracks a candidate
+        // for route confirmation without blocking the group by itself.
+        bool pendingCopy, active;
+        IndirectEvent() : id(0), stamp(0), handle(0), handle2(0), fkt(0), peer(0), group(0),
+                          pendingCopy(false), active(false) {}
+    };
+    struct CopyCandidate {
+        uint32_t id, indirectId, opId, stamp;
+        uint16_t peer, fkt, handle, handle2;
+        uint8_t group;
+        std::vector<uint8_t> payload;
+        bool directSeen, ambiguous, active;
+        CopyCandidate() : id(0), indirectId(0), opId(0), stamp(0), peer(0), fkt(0), handle(0), handle2(0),
+                          group(0), directSeen(false), ambiguous(false), active(false) {}
+    };
+    struct PeerRoute {
+        uint16_t addr;
+        int pairs;
+        uint32_t firstOpId, stamp;
+        uint16_t firstFkt, firstHandle;
+        std::vector<uint8_t> firstPayload;
+        bool confirmed;
+        PeerRoute() : addr(0), pairs(0), firstOpId(0), stamp(0), firstFkt(0), firstHandle(0), confirmed(false) {}
+    };
+    struct GroupUpdate {
+        bool active;
+        uint32_t id, alertId, groupEpoch, lastAckMs;
+        uint8_t group;
+        int mandatoryRemaining, mandatoryTotal;
+        bool hasPrepCall, hasCommitCall;
+        GroupUpdate() : active(false), id(0), alertId(0), groupEpoch(0), lastAckMs(0), group(0),
+                        mandatoryRemaining(0), mandatoryTotal(0), hasPrepCall(false), hasCommitCall(false) {}
+    };
     uint32_t replyLimit(const InFlight& call) const;
 
     bool nativeReady() const;
     bool wantsNativeBars();
     void onAnswer(const most::View& m, uint32_t now);
-    void onNav(const most::View& m, uint32_t now);
+    void onCommand(const most::View& m, uint32_t now);
+    void onIndirect(const most::View& m, uint32_t now);
     bool merge(Batch& into, const Batch& b);
     void fail(const char* why, uint32_t now);
     void refresh(const char* why, uint32_t now);
     bool installNativeRestore();
     bool nativeBarsHeld() const { return barsHidden_; }
     void dropWork(uint32_t now);
+    void dropBatchCalls(const Batch& b);
     void expireDropped(uint32_t now);
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
     bool awaited(const most::View& m, uint32_t now) const;
     void finishIfDone(uint32_t now);
 
+    // Classification / rights helpers.
+    bool okLinkState() const;
+    unsigned evidenceRights() const;
+    unsigned ordinaryRights() const;
+    unsigned allowedGroupBits() const;
+    bool isBlockedGroup(unsigned groupBits) const;
+    bool callIsCleanup(const Call& c) const;
+    bool callAllowed(const Call& c) const;
+    void bumpGroupEpoch(unsigned groupBits);
+    void clearUnknownBits(unsigned groupBits);
+    void clearIndirect(unsigned groupBits);
+    void recomputeForeignPreparing();
+    void noteConflict(unsigned groupBits, uint32_t now);
+    void noteGroupSuccess(unsigned groupBits, uint32_t now);
+    void blockOverflowGroups(unsigned mask, uint32_t now);
+    void resetTimers(unsigned groupMask, uint32_t now);
+    bool responseMatches(const InFlight& f, const most::View& m) const;
+    bool responseKeyAmbiguous(const most::View& m, uint16_t handle, bool success) const;
+    void addAmbiguousKey(uint16_t fkt, uint16_t handle, uint16_t handle2, uint8_t group,
+                         const std::vector<uint8_t>& payload, bool broad, uint32_t now);
+    bool ambiguousKeyMatches(uint16_t fkt, uint16_t handle, const std::vector<uint8_t>& payload) const;
+    void recomputeIndirectMask();
+    uint32_t addIndirectEvent(unsigned group, uint16_t handle, uint16_t handle2, uint16_t fkt,
+                              uint16_t peer, bool provisional, uint32_t now);
+    void markIndirectBlocking(uint32_t id);
+    void deactivateCandidates(uint32_t eventId);
+    void invalidatePeerFirst(uint16_t peer, uint32_t opId);
+    void removeIndirectEvent(uint32_t id);
+    void removeIndirectForHandles(uint16_t h, uint16_t h2, uint32_t now);
+    void emitGroupEvent(uint8_t group, uint8_t result, uint32_t updateId, uint32_t alertId, uint32_t groupEpoch);
+    void registerUpdateCall(const Call& c);
+    void registerBatchCalls(const Batch& b);
+    void noteUpdateAck(const InFlight& f, uint32_t now);
+    void failUpdateCall(const InFlight& f, uint8_t result, uint32_t now);
+    void failUpdateCallData(uint32_t updateId, uint8_t group, uint32_t alertId, uint32_t groupEpoch,
+                            uint8_t result, uint32_t now);
+    void cancelGroupUpdates(unsigned groupMask, uint8_t result, uint32_t now, bool clearContent = true);
+    void interruptGroup(unsigned groupMask, bool clearContent);
+    unsigned groupOfCall(const Call& c) const;
+    bool updateIsCurrent(const InFlight& f) const;
+    void observePeer(uint16_t addr, uint32_t now);
+    PeerRoute* findPeer(uint16_t addr);
+    const PeerRoute* findPeer(uint16_t addr) const;
+    void tryConfirmPeer(uint16_t peer, uint32_t now);
+    void handlePendingCopy(const most::View& m, uint32_t now, const nbt::hudterm::RecentCalls::Match& match,
+                           bool competingForeign);
+    void noteDirectOp(uint32_t opId, uint32_t now);
+    void noteField(uint16_t h, uint8_t role, uint8_t owner, uint16_t fkt, uint32_t now,
+                   int visible = -1, int preparing = -1, uint8_t stage = kStageNone);
+    void noteCallSent(const Call& c, InFlight& f, uint32_t now);
+    void revertProvisional(InFlight& f, bool overwrittenOnly);
+    void skipGroupCalls(uint8_t group, uint32_t now, uint32_t updateId = 0, uint32_t releaseSerial = 0);
+    void finishRelease(ReleaseRec& r, uint32_t now, bool timeout);
+    ReleaseRec* findRelease(uint32_t serial);
+    const ReleaseRec* findRelease(uint32_t serial) const;
+    void markReleaseCall(uint32_t serial, uint16_t fkt, uint16_t handle, uint8_t outcome, uint32_t now);
+    void queueReleaseBatch(const Batch& b, const std::vector<ReleaseCall>& calls, uint32_t now);
+
     Config cfg_;
     bool linkUp_;
+    bool everUp_;
+    bool hostSeen_;
     uint16_t self_, host_;
     bool failed_, navActive_, routeOn_;
     bool frameOff_;          // the navigation switched its frame off: only frame-on draws again until the release
+    unsigned ownedMask_;     // SpeedCam priority takeover rights per group (1..16)
+    unsigned overwrites_;    // foreign writes touching SpeedCam/foreign fields while owned
+    ForeignInfo foreign_;
     uint32_t lastNavMs_;
     // SpeedCam may borrow explicitly hidden fields of a foreign frame.
     uint32_t hidden_;
     unsigned shared_;
+    unsigned unknownMask_;
+    unsigned baselineFree_;      // cold-start free evidence until the first navigation command
+    unsigned indirectBlocked_;
+    unsigned indirectPersistentMask_;
+    unsigned foreignPreparingMask_;
+    unsigned backoffMask_;
+    uint32_t groupEpoch_[6];     // 5 element groups + frame bit 32
+    uint32_t connectionEpoch_;
+    uint32_t alertId_;
+    uint32_t conflictCount_[5];
+    uint32_t backoffUntilMs_[5];
+    uint32_t stabilityUntilMs_[5];
+    bool backoffPaused_[5];
+    bool confirmTracking_[5];
+    uint32_t confirmStartMs_[5];
     Status status_;
     bool changed_;
 
@@ -212,6 +501,26 @@ private:
     uint32_t tag_;
     uint32_t epoch_;
     TerminalStats stats_;
+    FieldState fields_[kMaxHandle + 1];
+    std::vector<ForeignCmd> foreignCmds_;
+    std::vector<AmbiguousKey> ambiguousKeys_;
+    std::vector<IndirectEvent> indirectEvents_;
+    uint32_t nextIndirectId_;
+    std::vector<CopyCandidate> copyCandidates_;
+    uint32_t nextCopyId_;
+    std::vector<PeerRoute> peerRoutes_;
+    GroupUpdate groupUpdates_[5];
+    uint32_t confirmedHandles_;
+    bool groupPrepConfirmed_[5];
+    std::vector<GroupEvent> groupEvents_;
+    uint32_t nextEventSeq_;
+    uint32_t nextUpdateAutoId_;
+    unsigned ambiguousOverflowMask_;
+    uint32_t overflowLogMs_;
+    std::vector<ReleaseRec> releases_;
+    uint32_t releaseSerial_;
+    bool haveCurrentRelease_;
+    uint32_t currentReleaseSerial_;
 
     // The one-shot picture-buffer measurement (cfg_.measureHandle). Sent outside the batch queue and not tracked in
     // inFlight_, so no answer keeps the defaults instead of failing the terminal; a late one is still taken.
@@ -264,6 +573,29 @@ public:
     // letters the font may lack sends that text again without them. Default 0: a test fake need not implement it.
     virtual uint32_t textRefusals(uint16_t* lastHandle) const { if (lastHandle) *lastHandle = 0; return 0; }
     virtual uint32_t bitmapFailures() const { return 0; }
+    virtual ForeignInfo foreign() const { return ForeignInfo(); }
+    virtual uint16_t listHost() const { return 0; }
+    virtual TerminalStats stats() const { TerminalStats t; memset(&t, 0, sizeof(t)); return t; }
+    virtual unsigned takeOverwrites() { return 0; }
+    virtual bool owned() const { return false; }
+    // Coherent rights/field snapshot and group policy used by the adaptive Cluster.
+    virtual TerminalSnapshot snapshot(uint32_t) const {
+        TerminalSnapshot s;
+        s.status = status();
+        return s;
+    }
+    virtual FieldState fieldState(uint16_t) const { return FieldState(); }
+    virtual void setNow(uint32_t) {}
+    virtual void setAlertId(uint32_t, uint32_t) {}
+    virtual void borrowAt(unsigned wanted, uint32_t) { (void)wanted; }
+    virtual unsigned takeoverMask(unsigned, uint32_t) { return 0; }
+    virtual void releaseGroups(unsigned, uint32_t) {}
+    virtual void resetBackoff(uint32_t) {}
+    virtual uint32_t submitRelease(unsigned, const Batch&, uint32_t) { return 0; }
+    virtual bool releaseResult(uint32_t, uint8_t& result, uint32_t& ambiguous) const {
+        result = kClearRefused; ambiguous = 0; return true;
+    }
+    virtual void cancelReleases(uint32_t) {}
 };
 
 // A Core on its own thread. attach() before the client's start(). The listener runs on the terminal's thread with no
@@ -294,7 +626,24 @@ public:
     bool measuredSize(int& w, int& h) const;
     bool measuring() const;
     unsigned borrow(unsigned wanted);
+    void borrowAt(unsigned wanted, uint32_t now);
     bool claim();
+    bool takeover();
+    unsigned takeover(unsigned mask);
+    void releaseOwnership();
+    void releaseOwnership(unsigned mask);
+    bool owned() const;
+    unsigned takeOverwrites();
+    ForeignInfo foreign() const;
+    FieldState fieldState(uint16_t handle) const;
+    TerminalSnapshot snapshot(uint32_t now) const;
+    void setAlertId(uint32_t id, uint32_t now);
+    unsigned takeoverMask(unsigned mask, uint32_t now);
+    void releaseGroups(unsigned mask, uint32_t now);
+    void resetBackoff(uint32_t now);
+    uint32_t submitRelease(unsigned mask, const Batch& b, uint32_t now);
+    bool releaseResult(uint32_t serial, uint8_t& result, uint32_t& ambiguous) const;
+    void cancelReleases(uint32_t now);
     uint32_t textRefusals(uint16_t* lastHandle) const;
     uint32_t bitmapFailures() const;
     TerminalStats stats() const;
@@ -316,7 +665,11 @@ private:
     struct NativeSend {
         HudTerminal* terminal; uint32_t generation, stamp; bool allowed;
     };
+    struct CommandSend {
+        HudTerminal* terminal; uint32_t stamp; bool allowed, refused; bool release;
+    };
     static bool nativeGuard(const most::Msg& actual, void* user);
+    static bool commandGuard(const most::Msg& actual, void* user);
     void syncIdentity(uint32_t identity, uint16_t address);
     void run();
     void wake();
@@ -333,6 +686,7 @@ private:
     pthread_t thread_;
     bool running_, stop_;
     uint32_t clientIdentity_;
+    bool clientIdentitySeen_;
     TerminalStats lastHealth_;
 };
 

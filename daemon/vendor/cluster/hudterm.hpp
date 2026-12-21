@@ -57,7 +57,8 @@ enum Fkt {
     kAddBitmap = 0xC05, kAnimationSetGuidingStep = 0xC07, kAddCircleDiameter = 0xC09
 };
 enum PolyType { kPolyline = 2, kPolygon = 3 };
-enum { kMaxPoints = 99, kMaxTextChars = 32, kMaxHandle = 255 };
+// 0x1A carries up to 255 UTF-16 units on the 6WB (the street/camera type field).
+enum { kMaxPoints = 99, kMaxTextChars = 255, kMaxHandle = 255 };
 enum { kBitmapDataLimit = 4096 };
 const int32_t kMaxAngle = 7200;   // tenths of a degree; the cluster wraps modulo 3600
 
@@ -361,10 +362,16 @@ struct Call {
     std::vector<uint8_t> payload;
     bool afterReplies;
     bool allowTimeout;       // an optional media label or bitmap call can be skipped if the HUD ignores it
-    Call() : fkt(0), afterReplies(false), allowTimeout(false) {}
+    // Logical group mask and generation captured when the call is queued (0 for legacy/generic calls).
+    uint8_t group;
+    uint32_t groupEpoch;
+    uint32_t alertId;
+    uint32_t updateId;
+    Call() : fkt(0), afterReplies(false), allowTimeout(false), group(0), groupEpoch(0), alertId(0), updateId(0) {}
     Call(uint16_t f, const std::vector<uint8_t>& p, bool barrier = false, bool optional = false)
-        : fkt(f), payload(p), afterReplies(barrier), allowTimeout(optional) {}
+        : fkt(f), payload(p), afterReplies(barrier), allowTimeout(optional), group(0), groupEpoch(0), alertId(0), updateId(0) {}
     uint16_t handle() const { return payload.size() >= 2 ? rdBe16(&payload[0]) : 0; }
+    uint16_t handle2() const { return fkt == kSwitchVisibility && payload.size() >= 4 ? rdBe16(&payload[2]) : 0; }
 };
 
 // Whether a call keeps every limit: the shape, its handle, and for SwitchVisibility the second handle too.
@@ -435,43 +442,160 @@ inline std::string describeCall(const Call& c) {
     return b;
 }
 
+// ---- logical field groups ----
+
+// SpeedCam 6WB groups: 1 sign (0x18/0x19), 2 type (0x1A), 4 distance pair
+// (0x1B/0x1C), 8 icon (0x1F/0x20), 16 scale (0x23/0x24). Bit 32 is the
+// shared frame 0x17, bit 64 other hidden foreign fields.
+inline unsigned elementBitForHandle(uint16_t h) {
+    switch (h) {
+        case 0x18: case 0x19: return 1;
+        case 0x1a: return 2;
+        case 0x1b: case 0x1c: return 4;
+        case 0x1f: case 0x20: return 8;
+        case 0x23: case 0x24: return 16;
+        case 0x17: return 32;
+        case 0x1d: case 0x1e: case 0x35: return 64;
+        default: return 0;
+    }
+}
+inline int fieldGroupIndex(unsigned bit) {
+    switch (bit & 0x1Fu) {
+        case 1: return 0;
+        case 2: return 1;
+        case 4: return 2;
+        case 8: return 3;
+        case 16: return 4;
+        default: return -1;
+    }
+}
+inline bool isQueryFkt(uint16_t fkt) { return fkt == kGetSize || fkt == kIsVisible; }
+inline bool isErrorOp(uint8_t op) { return op == most::kOpError || op == most::kOpErrorAck; }
+// The answer echoes the call payload; a text answer leaves out the terminating 00 00.
+inline std::vector<uint8_t> responsePayload(uint16_t fkt, const std::vector<uint8_t>& p) {
+    std::vector<uint8_t> out = p;
+    if (fkt == kTextareaSetText && out.size() >= 5 && out[out.size() - 1] == 0 && out[out.size() - 2] == 0)
+        out.resize(out.size() - 2);
+    return out;
+}
+
 // ---- the cluster's copies of our answers ----
 
 // The cluster answers each of our calls twice: to us, and with the same function and handle to the factory
 // navigation's address, in the same millisecond (car, S19); a cold cluster answers late, the copy first. The copy is
-// matched on function and handle within a short window of the call or of our answer (hudterm::Config::copyMs), not on
-// the whole payload: the answer to a text leaves out the 00 00 we send. A real navigation answer
-// that happens to share a function and handle with one of our calls in that window is taken for a copy; the navigation
-// sends many calls at the start of a route, so the next one is seen.
+// matched on the full returned payload after the text terminator is removed, within a short window of the call or of
+// our answer (hudterm::Config::copyMs). Legacy native-hide entries without a payload stay handle based.
 class RecentCalls {
 public:
     enum { kSlots = 64 };
-    explicit RecentCalls(uint32_t windowMs = 1500) : windowMs_(windowMs), next_(0) {
-        for (int i = 0; i < kSlots; ++i) used_[i] = false;
+    struct Match {
+        uint32_t opId, stamp;
+        bool direct;
+        Match() : opId(0), stamp(0), direct(false) {}
+    };
+    explicit RecentCalls(uint32_t windowMs = 1500) : windowMs_(windowMs), next_(0), nextId_(1) {
+        for (int i = 0; i < kSlots; ++i) { entries_[i].used = false; entries_[i].direct = false; entries_[i].id = 0; }
     }
-    void add(uint16_t fkt, uint16_t handle, uint32_t now) {
-        fkt_[next_] = fkt; handle_[next_] = handle; t_[next_] = now; used_[next_] = true;
-        next_ = (next_ + 1) % kSlots;
+    uint32_t add(uint16_t fkt, uint16_t handle, uint32_t now) {
+        Entry& e = at();
+        e.id = nextId_++;
+        e.fkt = fkt; e.handle = handle; e.t = now; e.used = true; e.hasPayload = false; e.direct = false; e.payload.clear();
+        return e.id;
+    }
+    uint32_t addCall(uint16_t fkt, const std::vector<uint8_t>& payload, uint32_t now) {
+        if (payload.size() < 2) return add(fkt, 0, now);
+        Entry& e = at();
+        e.id = nextId_++;
+        e.fkt = fkt; e.handle = rdBe16(&payload[0]); e.t = now; e.used = true; e.hasPayload = true; e.direct = false;
+        e.payload = responsePayload(fkt, payload);
+        return e.id;
+    }
+    uint32_t addResponse(uint16_t fkt, const uint8_t* data, size_t len, uint32_t now) {
+        if (len < 2) return add(fkt, 0, now);
+        Entry& e = at();
+        e.id = nextId_++;
+        e.fkt = fkt; e.handle = rdBe16(data); e.t = now; e.used = true; e.hasPayload = true; e.direct = false;
+        e.payload.assign(data, data + len);
+        return e.id;
     }
     bool isCopy(uint16_t fkt, const uint8_t* data, size_t len, uint32_t now) const {
+        Match m;
+        return matchOp(fkt, data, len, now, m);
+    }
+    bool matchOp(uint16_t fkt, const uint8_t* data, size_t len, uint32_t now, Match& out) const {
         if (len < 2) return false;
-        uint16_t h = rdBe16(data);
-        for (int i = 0; i < kSlots; ++i)
-            if (used_[i] && fkt_[i] == fkt && handle_[i] == h && now - t_[i] <= windowMs_) return true;
+        const uint16_t h = rdBe16(data);
+        bool found = false;
+        for (int i = 0; i < kSlots; ++i) {
+            const Entry& e = entries_[i];
+            if (!e.used || e.fkt != fkt || e.handle != h || now - e.t > windowMs_) continue;
+            if (e.hasPayload && (e.payload.size() != len || (len && memcmp(&e.payload[0], data, len) != 0))) continue;
+            if (!found || (int32_t)(e.t - out.stamp) >= 0) {
+                out.opId = e.id; out.stamp = e.t; out.direct = e.direct; found = true;
+            }
+        }
+        return found;
+    }
+    bool markDirect(uint32_t opId, uint32_t now) {
+        if (!opId) return false;
+        for (int i = 0; i < kSlots; ++i) {
+            Entry& e = entries_[i];
+            if (!e.used || e.id != opId) continue;
+            e.direct = true;
+            e.t = now;
+            return true;
+        }
         return false;
     }
-    void remove(uint16_t fkt, uint16_t handle, uint32_t sent) {
-        for (int i = 0; i < kSlots; ++i)
-            if (used_[i] && fkt_[i] == fkt && handle_[i] == handle && t_[i] == sent) used_[i] = false;
+    bool markDirectPayload(uint16_t fkt, const uint8_t* data, size_t len, uint32_t now, uint32_t* opId = NULL) {
+        if (len < 2) return false;
+        const uint16_t h = rdBe16(data);
+        int best = -1;
+        for (int i = 0; i < kSlots; ++i) {
+            Entry& e = entries_[i];
+            if (!e.used || e.fkt != fkt || e.handle != h) continue;
+            if (e.hasPayload && (e.payload.size() != len || (len && memcmp(&e.payload[0], data, len) != 0))) continue;
+            if (best < 0 || (int32_t)(e.t - entries_[best].t) >= 0) best = i;
+        }
+        if (best < 0) return false;
+        entries_[best].direct = true;
+        entries_[best].t = now;
+        if (opId) *opId = entries_[best].id;
+        return true;
     }
-    void clear() { for (int i = 0; i < kSlots; ++i) used_[i] = false; }
+    void remove(uint16_t fkt, uint16_t handle, uint32_t sent) {
+        for (int i = 0; i < kSlots; ++i) {
+            Entry& e = entries_[i];
+            if (e.used && e.fkt == fkt && e.handle == handle && e.t == sent) e.used = false;
+        }
+    }
+    void removeCall(uint16_t fkt, const std::vector<uint8_t>& payload) {
+        if (payload.size() < 2) return;
+        const uint16_t h = rdBe16(&payload[0]);
+        const std::vector<uint8_t> norm = responsePayload(fkt, payload);
+        for (int i = kSlots - 1; i >= 0; --i) {
+            Entry& e = entries_[i];
+            if (!e.used || e.fkt != fkt || e.handle != h) continue;
+            if (!e.hasPayload || e.payload == norm) { e.used = false; return; }
+        }
+    }
+    void clear() { for (int i = 0; i < kSlots; ++i) entries_[i].used = false; }
 private:
+    struct Entry {
+        uint16_t fkt, handle;
+        uint32_t t, id;
+        bool used, hasPayload, direct;
+        std::vector<uint8_t> payload;
+    };
+    Entry& at() {
+        Entry& e = entries_[next_];
+        next_ = (next_ + 1) % kSlots;
+        return e;
+    }
     uint32_t windowMs_;
-    uint16_t fkt_[kSlots];
-    uint16_t handle_[kSlots];
-    uint32_t t_[kSlots];
-    bool used_[kSlots];
+    Entry entries_[kSlots];
     int next_;
+    uint32_t nextId_;
 };
 
 } // namespace hudterm
