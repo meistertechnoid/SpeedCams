@@ -1,5 +1,31 @@
 # nbt-speedcams
 
+[SpeedCam 0.7.10 · завершение плана, USB](docs/usb-0.7.10.md) · [Обновление с 0.7.9](packaging/UPDATE-0.7.10.md) · [План 0.7.10](docs/plan-0.7.10.md)
+
+[SpeedCam 0.7.9 · чистые страницы меню, USB](docs/usb-0.7.9.md) · [Обновление с 0.7.8](packaging/UPDATE-0.7.9.md) · [План 0.7.9](docs/plan-0.7.9.md)
+
+[SpeedCam 0.7.8 · иконки Havanna Metallic, USB](docs/usb-0.7.8.md) · [Обновление с 0.7.7](packaging/UPDATE-0.7.8.md) · [План 0.7.8](docs/plan-0.7.8.md)
+
+[SpeedCam 0.7.7 · исправление подсветки плиток при старте, USB](docs/usb-0.7.7.md) · [Обновление с 0.7.6](packaging/UPDATE-0.7.7.md) · [План 0.7.7](docs/plan-0.7.7.md)
+
+[SpeedCam 0.7.6 · приложение без тестов, USB](docs/usb-0.7.6.md) · [Обновление с 0.7.5](packaging/UPDATE-0.7.6.md) · [План 0.7.6](docs/plan-0.7.6.md)
+
+[SpeedCam 0.7.5 · фильтр камер на 6 чекбоксов, USB](docs/usb-0.7.5.md) · [Обновление с 0.7.4](packaging/UPDATE-0.7.5.md) · [План 0.7.5](docs/plan-0.7.5.md)
+
+[SpeedCam 0.7.4 · радиокнопки настроек, фильтр камер чекбоксами, USB](docs/usb-0.7.4.md) · [Обновление с 0.7.3](packaging/UPDATE-0.7.4.md) · [План 0.7.4](docs/plan-0.7.4.md)
+
+[SpeedCam 0.7.3 · полное название камеры и прокрутка на 6WB, USB](docs/usb-0.7.3.md) · [Обновление с 0.7.2](packaging/UPDATE-0.7.3.md) · [План 0.7.3](docs/plan-0.7.3.md)
+
+[SpeedCam 0.7.2 · радар ближайших камер и USB](docs/usb-0.7.2.md) · [Обновление с 0.7.1](packaging/UPDATE-0.7.2.md) · [План 0.7.2](docs/plan-0.7.2.md)
+
+[SpeedCam 0.7.1 · исправления 6WB, MOST, оповещения средней скорости и USB](docs/usb-0.7.1.md) · [Обновление с 0.7.0](packaging/UPDATE-0.7.1.md) · [Регрессии](docs/plan-0.7.1-regressions.md) · [План 0.7.1](docs/plan-0.7.1.md)
+
+[SpeedCam 0.7.0 · графика и список ближайших камер](docs/usb-0.7.0.md) · [Обновление с 0.6.4](packaging/UPDATE-0.7.0.md) · [План 0.7.0](docs/plan-0.7.0.md) · [Превью](docs/design/preview.html)
+
+[SpeedCam 0.6.4 · компактный CID-оверлей и приоритет 6WB](docs/usb-0.6.4.md) · [Обновление с 0.6.3](packaging/UPDATE-0.6.4.md) · [План 0.6.4](docs/plan-0.6.4.md)
+
+[SpeedCam 0.6.3 · сборка и проверка](docs/usb-0.6.3.md) · [Обновление с 0.6.2](packaging/UPDATE-0.6.3.md) · [План 0.6.3](docs/plan-0.6.3.md)
+
 [SpeedCam 0.6.2 · сборка и проверка](docs/usb-0.6.2.md) · [Обновление с 0.6.1](packaging/UPDATE-0.6.2.md) · [План 0.6.2](docs/plan-0.6.2.md)
 
 [SpeedCam 0.6.1 · пути демона](docs/usb-0.6.1.md) · [Обновление с 0.6.0](packaging/UPDATE-0.6.1.md)
