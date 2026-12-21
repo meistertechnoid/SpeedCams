@@ -3,81 +3,102 @@
 #include "../rhmiapp/overlay_safety.hpp"
 namespace display {
 struct Drive {
-    int gear,condition,raw;
-    unsigned stamp;
-    Drive():gear(-1),condition(-1),raw(-1),stamp(0){}
-    bool parked() const {return gear!=2 && condition!=2 && (gear==3 || (condition==0 && raw==0));}
-    bool forward(unsigned now) const {return condition==1 && gear!=2 && gear!=3 && raw>=640 && now-stamp<2500;}
+    int gear,condition,raw,brake;
+    unsigned stamp,gearMs,conditionMs,brakeMs;
+    bool fromCds,cdsPark,seenSpeed;
+    Drive():gear(-1),condition(-1),raw(-1),brake(-1),stamp(0),gearMs(0),conditionMs(0),brakeMs(0),fromCds(false),cdsPark(false),seenSpeed(false){}
+    void onStatus(unsigned fkt,const unsigned char *data,unsigned len,unsigned rxMs) {
+        if(!data || !len) return;
+        if(fkt==0x228) {gear=data[0];gearMs=rxMs;}
+        else if(fkt==0x626) {condition=data[0];conditionMs=rxMs;}
+        else if(fkt==0xCB5) {brake=data[0];brakeMs=rxMs;}          // parking brake: 2 on, 1 off (car capture)
+        else if(fkt==0x621 && len>=2) {
+            seenSpeed=true;
+            int v=(data[0]<<8)|data[1];
+            raw=v==65535?-1:v;                      // 1/64 km/h, 0xFFFF invalid
+            stamp=rxMs;
+        }
+    }
+    // Resolve only the snapshot. MOST events win until stale, CDS is change-driven
+    // and published with the live HMI heartbeat. Conflicts never grant permission.
+    void resolve(unsigned now,int cds) {
+        cdsPark=cds==3;
+        if(now-stamp>=2500) raw=-1;
+        if(now-conditionMs>=2500) condition=-1;
+        if(now-brakeMs>=5000) brake=-1;
+        if(now-gearMs>=5000 || gear<1 || gear>12) gear=-1;
+        if(cds<1 || cds>12) return;
+        if(gear<0) { gear=cds;fromCds=true; }
+        else if(gear!=cds && (gear<=3 || cds<=3)) gear=-2;
+    }
+    bool parked() const {
+        if(raw>0 || gear==-2 || gear==2 || condition==2) return false;
+        // Before the first 0x621, only an explicit live CDS Park indication can
+        // confirm parking. An invalid/stale speed after reception is not zero.
+        if(raw<0) return !seenSpeed && cdsPark && gear==3 && (condition<0 || condition==0);
+        if(gear==3) return true;
+        return (gear<0 || gear==1) && brake==2 && condition!=1 && condition!=3;
+    }
+    bool forward(unsigned now) const {
+        return gear>=4 && gear<=12 && condition!=2 && brake!=2 &&
+               raw>=640 && now-stamp<2500;
+    }
+    int kmhFromRaw() const { return raw>=0 ? (raw+32)/64 : -1; }   // 1/64 km/h, rounded
 };
-static void demo(Alert &a,int &speed,const Settings &o,int test,int second,int threshold) {
-    const int limits[]={60,40,80,110},speeds[]={83,55,70,130},dist[]={350,100,500,1000};
-    a=Alert();a.type=1+o.v[Type];a.limit=limits[o.v[Limit]];
-    speed=speeds[o.v[Speed]];a.metres=dist[o.v[Distance]];
-    if(a.metres>a.range) a.range=a.metres;
-    if(test==Joint || test==Approach || test==Near || test==Cross) {
-        a.metres=a.range*(15-second)/15;
-        if(test==Joint || test==Cross)
-            speed=a.limit+(second<3?-5:second<6?threshold:second<12?threshold+3:0);
-    }
-    if(test==Normal) speed=a.limit;
-    if(test==Warning) speed=a.limit+threshold+3;
-}
-static int mask(const Settings &o,bool enabled,int test,bool warning) {
-    if(test) {
-        if(test>=Normal) return 0;
-        if(test>=Sign && test<=Scale) return 1<<(test-Sign);
-        return test==Approach?8:15;
-    }
+static int mask(const Settings &o,bool enabled,bool warning) {
     if(!enabled || (o.v[OnlyOver] && !warning)) return 0;
-    int m=0;
-    for(int i=0;i<4;i++) if(!o.v[SignOff+i]) m|=1<<i;
+    int m=ElemAll;
+    if(o.v[SignOff]) m&=~ElemSign;
+    if(o.v[TypeOff]) m&=~ElemType;
+    if(o.v[DistanceOff]) m&=~ElemDistance;
+    if(o.v[CameraOff]) m&=~ElemIcon;
+    if(o.v[ScaleOff]) m&=~ElemScale;
     return m;
 }
 struct Outputs {
     Cluster cluster;
     Worker window;
-    int lastTest,lastShown,lastBlock,lastBlockContext;
-    unsigned rejected;
-    Outputs():lastTest(-1),lastShown(-1),lastBlock(0),lastBlockContext(0),rejected(0){}
+    int lastShown,lastBlock,lastBlockContext;
+    Settings options;
+    unsigned optionsStamp;
+    bool optionsLoaded;
+    bool warningOverlay_;
+    Outputs():lastShown(-1),lastBlock(0),lastBlockContext(0),
+               optionsStamp(0),optionsLoaded(false),warningOverlay_(false){}
+    bool warningOverlay() const { return warningOverlay_; }
     void update(gps::Sample &s,Alert a,const Drive &d) {
         unsigned now=scdiag::now();
-        Settings o={};o.load();
-        Request req={};
-        int test=req.read(now);
-#ifndef SC_ROUTE_TEST
-        if(test && (!d.parked() || (s.valid && s.kmh>3) || !s.linkUp)) {
-            if(rejected!=req.stamp) scdiag::log("test blocked: stop vehicle or select P");
-            rejected=req.stamp;
+        if(!optionsLoaded || now-optionsStamp>=1000) {
+            options.load();
+            optionsStamp=now;
+            optionsLoaded=true;
         }
-        if(test && rejected==req.stamp) {test=0;s.blocked=1;}
+        const Settings &o=options;
+        s.test=0;
+#ifndef SC_ROUTE_TEST
+        s.blocked=0;
 #endif
-        if(test!=lastTest) {scdiag::log("display test=%d",test);lastTest=test;}
-        int threshold=prefs::thresholds[prefs::get(2)];
-        if(test) {
-            demo(a,s.kmh,o,test,(now-req.stamp)/1000,threshold);
-            s.test=test;s.valid=1;s.stamp=now;s.disabled=0;
-            s.warning=s.kmh>a.limit+threshold;
-            s.course=-1;s.haveHeading=s.haveStatus=s.mode=0;
-        } else if(!s.valid || s.disabled) {a=Alert();s.warning=0;}
+        if(!s.valid || s.disabled) {a=Alert();s.warning=0;}
         s.type=a.type;s.limit=a.limit;s.id=a.id;s.metres=a.metres;
-        int bits=a.active()?mask(o,prefs::get(4)!=0,test,s.warning):0;
-        unsigned groups=(bits&1?ElemSign:0)|(bits&2?ElemType|ElemDistance:0)|
-                        (bits&4?ElemIcon:0)|(bits&8?ElemScale:0);
-        cluster.update(a,groups,(test==Take || o.v[Priority])?ModePriority:ModeAdaptive);
+        int bits=a.active()?mask(o,prefs::get(4)!=0,s.warning):0;
+        cluster.update(a,bits,int(o.v[Mode]),o.v[TypeScroll]!=0);
         ClusterDiag cd=cluster.diagnostics();
         s.cwbState=cd.state;s.cwbWanted=cd.wanted;s.cwbMask=cd.mask;s.cwbPriority=cd.priority;
+        s.cwbMode=cd.mode;s.cwbAvailable=cd.available;s.cwbChosen=cd.chosen;s.cwbSkip=cd.skip;s.cwbReason=cd.reason;
+        for(unsigned i=0;i<6;i++) s.cwbField[i]=cd.field[i];
         s.cwbShared=cd.shared;s.cwbBorrowed=cd.borrowed;s.cwbResult=cd.result;
         s.cwbFree=cd.freeMask;s.cwbOccupied=cd.occupied;s.cwbUnknown=cd.unknown;
         s.cwbBatches=cd.batchesDone;s.cwbAnswers=cd.answers;s.cwbErrors=cd.errors;
         s.cwbTimeouts=cd.timeouts;s.cwbRefused=cd.refused;
-        bool want=test?(test==Joint || test>=Normal):
-            (a.active() && o.v[Overlay] && (o.v[Everywhere] || s.warning) && d.forward(now) && s.linkUp);
+        bool want=a.active() && o.v[Overlay] && (o.v[Everywhere] || s.warning) &&
+                   d.forward(now) && s.linkUp;
 #ifndef SC_ROUTE_TEST
         int block=0,blockContext=0;
         if(want) {
             safety::State safe;
+            const bool safeRead=safety::read(safe,now) || safety::read(safe,scdiag::now());
             if(d.gear==2 || d.condition==2) block=1;           // reverse
-            else if(!safety::read(safe,now)) block=3;          // plugin safety state unavailable/stale
+            else if(!safeRead || !safe.ready) block=3;         // unavailable/stale/not ready
             else if(safe.blocked) {block=2;blockContext=safe.context;}
         }
         if(block!=lastBlock || blockContext!=lastBlockContext) {
@@ -86,12 +107,13 @@ struct Outputs {
         }
         if(block) want=false;
 #endif
+        warningOverlay_ = want && s.warning;
 #ifdef SC_ROUTE_TEST
         int shown=0;
         if(want) {
-            Raster r=pill(a,s.kmh,s.warning,o);
+            Raster r=overlay(a,s.kmh,s.warning,o,1280,480);
             shown=2;
-            if(test && lastShown!=2) {
+            if(lastShown!=2) {
                 FILE *fp=fopen("/var/opt/SpeedCam/umassTest/pill.argb","wb");
                 if(fp) {fwrite(&r.pixels[0],4,r.pixels.size(),fp);fclose(fp);}
             }

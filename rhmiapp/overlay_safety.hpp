@@ -23,24 +23,42 @@ struct State {
     int call;
     int critical;
     int ready;
+    int gear; // CDS event value, 0 when unknown
 };
 
-// Parse/format one line: "SCSAFE1 <stamp> <blocked> <context> <camera> <pdc> <call> <critical> <ready>".
+// Parse/format one line: "SCSAFE2 <stamp> <blocked> <context> <camera> <pdc> <call> <critical> <ready> <gear>".
 inline bool parseLine(const char* line, State& s, unsigned& version) {
     if (!line) return false;
     unsigned stamp = 0;
     int b = 0, vc = 0, cam = 0, pdc = 0, call = 0, critical = 0, ready = 0;
-    if (sscanf(line, "SCSAFE%d %u %d %d %d %d %d %d %d", &version, &stamp, &b, &vc, &cam, &pdc, &call,
-               &critical, &ready) != 9) return false;
-    if (version != 1) return false;
+    if (sscanf(line, "SCSAFE%u %u %d %d %d %d %d %d %d %d", &version, &stamp, &b, &vc, &cam, &pdc, &call,
+               &critical, &ready, &s.gear) != 10) return false;
+    if (version != 2) return false;
     s.stamp = stamp; s.blocked = b != 0; s.context = vc; s.camera = cam != 0; s.pdc = pdc != 0;
     s.call = call != 0; s.critical = critical != 0; s.ready = ready != 0;
     return true;
 }
 
 inline void format(char* out, size_t n, const State& s) {
-    snprintf(out, n, "SCSAFE1 %u %d %d %d %d %d %d %d\n", s.stamp, s.blocked ? 1 : 0, s.context,
-             s.camera ? 1 : 0, s.pdc ? 1 : 0, s.call ? 1 : 0, s.critical ? 1 : 0, s.ready ? 1 : 0);
+    snprintf(out, n, "SCSAFE2 %u %d %d %d %d %d %d %d %d\n", s.stamp, s.blocked ? 1 : 0, s.context,
+             s.camera ? 1 : 0, s.pdc ? 1 : 0, s.call ? 1 : 0, s.critical ? 1 : 0, s.ready ? 1 : 0, s.gear);
+}
+
+inline bool writeFile(const char* path, const char* line) {
+    char tmp[160];
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE* f = fopen(tmp, "w");
+    if (f) {
+        bool ok = fputs(line, f) >= 0;
+        bool closed = fclose(f) == 0;
+        if (ok && closed && rename(tmp, path) == 0) return true;
+        remove(tmp);
+    }
+    // Filesystems without an atomic rename (and the IDEmu shim) still get the record.
+    f = fopen(path, "w");
+    if (!f) return false;
+    bool ok = fputs(line, f) >= 0;
+    return fclose(f) == 0 && ok;
 }
 
 inline bool readFile(const char* path, State& s, unsigned now) {

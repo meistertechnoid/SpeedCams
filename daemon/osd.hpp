@@ -5,6 +5,7 @@
 #include "pill.hpp"
 #include "lm_geometry.hpp"
 #include "screen_video.h"
+#include <string.h>
 #ifdef SPEEDCAM_HOST_TEST
 namespace display {
 int lmCommand(const char* const* args);
@@ -73,16 +74,18 @@ class Window {
     void *lib;
     screen_context_t ctx;
     screen_window_t win;
-    int geometry;
+    int width,height;
     LmOrderPlan base;
     unsigned reason;
     int observed[4];
     unsigned observedCount;
     void *buffers[2];
+    long long nativeId;
+    bool active;
 #define DECL(f) __typeof__(&::f) f;
     SC_SCREEN(DECL)
 #undef DECL
-    bool init() {
+    bool init(int w,int h) {
 #ifdef SPEEDCAM_HOST_TEST
 #define LOAD(f) f=&::f;
         SC_SCREEN(LOAD)
@@ -95,32 +98,41 @@ class Window {
         SC_SCREEN(LOAD)
 #undef LOAD
 #endif
-        int usage=SCREEN_USAGE_NATIVE|SCREEN_USAGE_WRITE,fmt=SCREEN_FORMAT_RGBA8888,size[]={480,104};
+        int usage=SCREEN_USAGE_NATIVE|SCREEN_USAGE_WRITE,fmt=SCREEN_FORMAT_RGBA8888,size[]={w,h};
         int pos[2]={},actual[2]={};
         return !screen_create_context(&ctx,SCREEN_APPLICATION_CONTEXT) &&
            !screen_create_window_type(&win,ctx,SCREEN_APPLICATION_WINDOW) &&
            !screen_set_window_property_cv(win,SCREEN_PROPERTY_ID_STRING,4,"1380") &&
            !screen_set_window_property_iv(win,SCREEN_PROPERTY_USAGE,&usage) &&
            !screen_set_window_property_iv(win,SCREEN_PROPERTY_FORMAT,&fmt) &&
-           // See nbt-aad tools/favourite_overlay.cpp for the short-window ABI.
+           // See nbt-aad tools/favourite_overlay.cpp for the window dimension ABI (5/40/42/41).
            !screen_set_window_property_iv(win,5,size) &&
            !screen_set_window_property_iv(win,40,size) &&
            !screen_set_window_property_iv(win,42,size) &&
            !screen_set_window_property_iv(win,41,pos) &&
+           !screen_set_window_property_iv(win,SCREEN_PROPERTY_POSITION,pos) &&
            !screen_create_window_buffers(win,1) &&
-           !screen_get_window_property_iv(win,5,actual) && actual[0]==480 && actual[1]==104 &&
+           !screen_get_window_property_iv(win,5,actual) && actual[0]==w && actual[1]==h &&
            !screen_get_window_property_pv(win,SCREEN_PROPERTY_RENDER_BUFFERS,buffers);
     }
     bool post(const Raster *p) {
         void *buf=buffers[0],*data=0;
-        int stride=0,rect[]={0,0,480,104};
+        int stride=0,rect[]={0,0,width,height};
         if(!buf || screen_get_buffer_property_pv(buf,SCREEN_PROPERTY_POINTER,&data) || !data ||
-           screen_get_buffer_property_iv(buf,SCREEN_PROPERTY_STRIDE,&stride) || stride<1920 || stride>32768) return false;
-        for(int y=0;y<104;y++) {
+           screen_get_buffer_property_iv(buf,SCREEN_PROPERTY_STRIDE,&stride) ||
+           stride<width*4 || stride>32768) return false;
+        if(!p) {
+            for(int y=0;y<height;y++) memset((char*)data+stride*y,0,(size_t)width*4);
+            return !screen_post_window(win,buf,1,rect,0);
+        }
+        if(p->width!=width || p->height!=height) return false;
+        for(int y=0;y<height;y++) {
             unsigned *line=(unsigned*)((char*)data+stride*y);
-            for(int x=0;x<480;x++) {
-                unsigned c=p?p->pixels[y*480+x]:0;
-                line[x]=(c&0xff00ff00)|((c&255)<<16)|((c>>16)&255);
+            for(int x=0;x<width;x++) {
+                // Raster stores 0xAARRGGBB, which is B,G,R,A bytes in memory on
+                // this little-endian panel. QNX RGBA8888 expects those bytes as
+                // they are; swapping R and B made red signs and text blue.
+                line[x]=p->pixels[y*width+x];
             }
         }
         return !screen_post_window(win,buf,1,rect,0);
@@ -129,65 +141,189 @@ class Window {
         observedCount=(ids && n>0 && n<=4)?(unsigned)n:0;
         for(unsigned i=0;i<observedCount;i++) observed[i]=ids[i];
     }
-    bool readOrder(bool own,LmOrderPlan& plan) {
+    bool readRawOrder(int* ids,int& n) {
         const char* args[]={kLayerManager,"get","layer","0x80000000",NULL};
         char dump[8192]={0};
         if(!lmCapture(args,dump,sizeof(dump))) {observedCount=0;return false;}
-        int ids[4]={};
-        int n=lmParseRenderOrder(dump,ids,4);
+        n=lmParseRenderOrder(dump,ids,4);
         if(n<0) {observedCount=0;return false;}
         rememberOrder(ids,n);
+        return true;
+    }
+    bool readOrder(bool own,LmOrderPlan& plan) {
+        int ids[4]={};int n=0;
+        if(!readRawOrder(ids,n)) return false;
         return lmPlanOrder(ids,n,own,plan);
     }
-    // Preserve the AA volume surface above SpeedCam and decline unrecognised orders.
-    bool open(const Settings &s) {
-        LmOrderPlan cur;
-        if(!readOrder(false,cur)) {reason=scdiag::CID_UNKNOWN_ORDER;return false;}
-        const char* getSurfaces[]={kLayerManager,"get","surfaces",NULL};
+    void orderText(char* out,size_t size) const {
+        if(!out || !size) return;
+        out[0]=0;size_t used=0;
+        for(unsigned i=0;i<observedCount && i<4;i++) {
+            char tok[16];
+            int len=snprintf(tok,sizeof(tok),"%s%d",i?",":"",observed[i]);
+            if(len<=0 || used+(size_t)len>=size) break;
+            memcpy(out+used,tok,(size_t)len);used+=(size_t)len;out[used]=0;
+        }
+    }
+    bool getSurfaceList(char* out,size_t size) {
+        const char* args[]={kLayerManager,"get","surfaces",NULL};
+        return lmCapture(args,out,size);
+    }
+    bool getSurfaceId(long long& id) {
+        const char* args[]={kLayerManager,"get","surface","1380",NULL};
+        char info[8192]={0};
+        if(!lmCapture(args,info,sizeof(info))) return false;
+        id=lmNativeSurfaceId(info);
+        return true;
+    }
+    bool applyRegions() {
+        char ws[16],hs[16];
+        snprintf(ws,sizeof(ws),"%d",width);snprintf(hs,sizeof(hs),"%d",height);
+        const char* setSource[]={kLayerManager,"set","surface","1380","source","region","0","0",ws,hs,NULL};
+        const char* setDest[]={kLayerManager,"set","surface","1380","destination","region","0","0",ws,hs,NULL};
+        const char* setVisible[]={kLayerManager,"set","surface","1380","visibility","1",NULL};
+        return !lmCommand(setSource) && !lmCommand(setDest) && !lmCommand(setVisible);
+    }
+    bool applyOrder(const LmOrderPlan& plan) {
+        char ownOrder[64]={0};
+        if(!lmFormatOrder(plan.own,plan.ownCount,ownOrder,sizeof(ownOrder))) return false;
+        const char* setOrder[]={kLayerManager,"set","layer","0x80000000","render","order",ownOrder,NULL};
+        if(lmCommand(setOrder)) return false;
+        LmOrderPlan verify;
+        if(!readOrder(true,verify) || !lmOrderSame(verify.own,verify.ownCount,plan.own,plan.ownCount)) return false;
+        base=plan;
+        rememberOrder(plan.own,plan.ownCount);
+        return true;
+    }
+    bool ownSurfaceListed(bool& listed) {
         char surfaces[8192]={0};
-        if(!lmCapture(getSurfaces,surfaces,sizeof(surfaces))) {reason=scdiag::CID_SCREEN;return false;}
+        if(!getSurfaceList(surfaces,sizeof(surfaces))) {setReason(scdiag::CID_SCREEN);return false;}
+        listed=lmHasSurfaceId(surfaces,1380) || lmHasSurfaceId(surfaces,0x564);
+        return true;
+    }
+    void setReason(unsigned r) {reason=r;}
+    bool checkOwnedSurface() {
+        bool listed=false;
+        if(!ownSurfaceListed(listed)) return false;
+        if(!listed) return true;
+        long long id=0;
+        if(!getSurfaceId(id)) {reason=scdiag::CID_SCREEN;return false;}
+        if(id!=nativeId || id<=0 || id==4294967295LL) {
+            reason=scdiag::CID_ID_OCCUPIED;
+            char order[64]={0};orderText(order,sizeof(order));
+            scdiag::log("CID id_occupied surface=1380 native=%lld own=%lld order=%s",id,nativeId,order);
+            return false;
+        }
+        return true;
+    }
+    bool open() {
+        int ids[4]={};int n=0;
+        if(!readRawOrder(ids,n)) {reason=scdiag::CID_UNKNOWN_ORDER;return false;}
+        LmOrderPlan cur;
+        if(!lmPlanOrder(ids,n,false,cur)) {reason=scdiag::CID_UNKNOWN_ORDER;return false;}
+        char surfaces[8192]={0};
+        if(!getSurfaceList(surfaces,sizeof(surfaces))) {reason=scdiag::CID_SCREEN;return false;}
         for(int i=0;i<cur.surfaceCount;i++)
             if(!lmHasSurfaceId(surfaces,cur.surfaces[i])) {reason=scdiag::CID_SURFACE_MISSING;return false;}
-        if(lmHasSurfaceId(surfaces,1380) || lmHasSurfaceId(surfaces,0x564)) {reason=scdiag::CID_ID_OCCUPIED;return false;}
+        if(lmHasSurfaceId(surfaces,1380) || lmHasSurfaceId(surfaces,0x564)) {
+            reason=scdiag::CID_ID_OCCUPIED;
+            char order[64]={0};orderText(order,sizeof(order));
+            scdiag::log("CID id_occupied surface=1380 foreign order=%s",order);
+            return false;
+        }
         const char* getLayer[]={kLayerManager,"get","layer","0x80000000",NULL};
         char dump[8192]={0};
         if(!lmCapture(getLayer,dump,sizeof(dump))) {reason=scdiag::CID_SCREEN;return false;}
         LmGeometry geom=lmParseSurface(dump);
-        int width=geom.dst.valid?geom.dst.w:0,height=geom.dst.valid?geom.dst.h:0;
-        if(width<640 || width>4096 || height<240 || height>2160 || !init() || !post(NULL)) {
+        int panelW=geom.dst.valid?geom.dst.w:0,panelH=geom.dst.valid?geom.dst.h:0;
+        if(panelW<640 || panelW>4096 || panelH<240 || panelH>2160 || !init(panelW,panelH)) {
             reason=scdiag::CID_SCREEN;return false;
         }
-        const int sizes[]={480,384,576};
-        int w=sizes[s.v[Size]]*width/1280,h=w*104/480;
-        char xs[16],ys[16],ws[16],hs[16];
-        snprintf(xs,sizeof(xs),"%d",(width-w)/2);snprintf(ys,sizeof(ys),"%d",s.v[Bottom]?height-h-12:12);
-        snprintf(ws,sizeof(ws),"%d",w);snprintf(hs,sizeof(hs),"%d",h);
-        const char* setSource[]={kLayerManager,"set","surface","1380","source","region","0","0","480","104",NULL};
-        const char* setDest[]={kLayerManager,"set","surface","1380","destination","region",xs,ys,ws,hs,NULL};
-        const char* setVisible[]={kLayerManager,"set","surface","1380","visibility","1",NULL};
-        if(lmCommand(setSource) || lmCommand(setDest) || lmCommand(setVisible)) {reason=scdiag::CID_SCREEN;return false;}
+        width=panelW;height=panelH;
+        if(!post(NULL) || !applyRegions()) {reason=scdiag::CID_SCREEN;return false;}
         usleep(100000);
-        const char* getSurface[]={kLayerManager,"get","surface","1380",NULL};
-        char info[8192]={0};
-        if(!lmCapture(getSurface,info,sizeof(info))) {reason=scdiag::CID_SCREEN;return false;}
-        long long id=lmNativeSurfaceId(info);
-        if(id<=0 || id==4294967295LL) {reason=scdiag::CID_SCREEN;return false;}
-        char ownOrder[64]={0};
-        if(!lmFormatOrder(cur.own,cur.ownCount,ownOrder,sizeof(ownOrder))) {reason=scdiag::CID_ORDER;return false;}
-        const char* setOrder[]={kLayerManager,"set","layer","0x80000000","render","order",ownOrder,NULL};
-        if(lmCommand(setOrder)) {reason=scdiag::CID_ORDER;return false;}
-        LmOrderPlan verify;
-        if(!readOrder(true,verify) || !lmOrderSame(verify.own,verify.ownCount,cur.own,cur.ownCount)) {
-            reason=scdiag::CID_ORDER;return false;
-        }
-        base=cur;
-        rememberOrder(cur.own,cur.ownCount);
+        long long id=0;
+        if(!getSurfaceId(id) || id<=0 || id==4294967295LL) {reason=scdiag::CID_SCREEN;return false;}
+        nativeId=id;
+        if(!applyOrder(cur)) {reason=scdiag::CID_ORDER;return false;}
+        active=true;
         reason=scdiag::CID_NONE;
+        char order[64]={0};orderText(order,sizeof(order));
+        scdiag::log("CID open surface=1380 native=%lld panel=%dx%d src=0,0,%d,%d dst=0,0,%d,%d order=%s",nativeId,width,height,width,height,width,height,order);
         return true;
     }
+    bool activate() {
+        bool listed=false;
+        if(!ownSurfaceListed(listed)) return false;
+        if(!listed) {
+            if(!post(NULL)) {reason=scdiag::CID_SCREEN;return false;}
+            usleep(100000);
+            long long id=0;
+            if(!getSurfaceId(id) || id<=0 || id==4294967295LL) {reason=scdiag::CID_SCREEN;return false;}
+            nativeId=id;
+        } else {
+            long long id=0;
+            if(!getSurfaceId(id)) {reason=scdiag::CID_SCREEN;return false;}
+            if(id!=nativeId || id<=0 || id==4294967295LL) {
+                reason=scdiag::CID_ID_OCCUPIED;
+                char order[64]={0};orderText(order,sizeof(order));
+                scdiag::log("CID id_occupied surface=1380 native=%lld own=%lld order=%s",id,nativeId,order);
+                return false;
+            }
+        }
+        if(!applyRegions()) {reason=scdiag::CID_SCREEN;return false;}
+        int ids[4]={};int n=0;
+        if(!readRawOrder(ids,n)) {reason=scdiag::CID_UNKNOWN_ORDER;return false;}
+        LmOrderPlan cur;
+        if(lmPlanOrder(ids,n,true,cur)) {
+            if(!applyOrder(cur)) {reason=scdiag::CID_ORDER;return false;}
+        } else if(lmPlanOrder(ids,n,false,cur)) {
+            if(!applyOrder(cur)) {reason=scdiag::CID_ORDER;return false;}
+        } else {
+            reason=scdiag::CID_UNKNOWN_ORDER;
+            return false;
+        }
+        active=true;
+        reason=scdiag::CID_NONE;
+        char order[64]={0};orderText(order,sizeof(order));
+        scdiag::log("CID reuse surface=1380 native=%lld panel=%dx%d src=0,0,%d,%d dst=0,0,%d,%d order=%s",
+                    nativeId,width,height,width,height,width,height,order);
+        return true;
+    }
+    bool verifyOrder() {
+        LmOrderPlan now;
+        if(readOrder(true,now) && lmOrderSame(now.own,now.ownCount,base.own,base.ownCount)) return true;
+        int ids[4]={};int n=0;
+        if(!readRawOrder(ids,n)) {reason=scdiag::CID_UNKNOWN_ORDER;return false;}
+        LmOrderPlan ownNow;
+        if(lmPlanOrder(ids,n,true,ownNow)) {
+            bool listed=false;
+            if(!ownSurfaceListed(listed)) return false;
+            if(listed && !checkOwnedSurface()) return false;
+            base=ownNow;
+            char order[64]={0};orderText(order,sizeof(order));
+            scdiag::log("CID order updated order=%s",order);
+            reason=scdiag::CID_NONE;
+            return true;
+        }
+        LmOrderPlan fresh;
+        if(lmPlanOrder(ids,n,false,fresh)) {
+            bool listed=false;
+            if(!ownSurfaceListed(listed)) return false;
+            if(listed && !checkOwnedSurface()) return false;
+            if(!applyOrder(fresh)) {reason=scdiag::CID_ORDER;return false;}
+            char order[64]={0};orderText(order,sizeof(order));
+            scdiag::log("CID order updated order=%s",order);
+            reason=scdiag::CID_NONE;
+            return true;
+        }
+        reason=scdiag::CID_UNKNOWN_ORDER;
+        return false;
+    }
 public:
-    Window():lib(0),ctx(0),win(0),geometry(-1),reason(scdiag::CID_HIDDEN),observedCount(0){
+    Window():lib(0),ctx(0),win(0),width(0),height(0),reason(scdiag::CID_HIDDEN),observedCount(0),nativeId(0),active(false){
         for(unsigned i=0;i<4;i++) observed[i]=0;
+        buffers[0]=buffers[1]=0;
     }
     unsigned lastReason() const {return reason;}
     void lastOrder(int* out,unsigned& count) const {
@@ -195,33 +331,61 @@ public:
         if(!out) return;
         for(unsigned i=0;i<observedCount;i++) out[i]=observed[i];
     }
-    void close() {
+    void hide() {
+        if(!win) return;
+        if(!active) {reason=scdiag::CID_HIDDEN;return;}
+        post(NULL);
+        bool restored=false;
         if(base.baseCount) {
             LmOrderPlan now;
             if(readOrder(true,now) && lmOrderSame(now.own,now.ownCount,base.own,base.ownCount)) {
                 char restore[64]={0};
                 if(lmFormatOrder(base.base,base.baseCount,restore,sizeof(restore))) {
                     const char* args[]={kLayerManager,"set","layer","0x80000000","render","order",restore,NULL};
-                    if(!lmCommand(args)) rememberOrder(base.base,base.baseCount);
+                    if(!lmCommand(args)) {restored=true;rememberOrder(base.base,base.baseCount);}
                 }
             }
         }
-        if(win) screen_destroy_window(win);
-        if(ctx) screen_destroy_context(ctx);
-        ctx=win=0;base=LmOrderPlan();geometry=-1;
+        const char* hideSurface[]={kLayerManager,"set","surface","1380","visibility","0",NULL};
+        lmCommand(hideSurface);
+        active=false;
+        reason=scdiag::CID_HIDDEN;
+        char order[64]={0};orderText(order,sizeof(order));
+        scdiag::log("CID hide surface=1380 native=%lld restored=%d order=%s",nativeId,restored?1:0,order);
+    }
+    void close() {
+        if(win) {
+            hide();
+            long long old=nativeId;
+            screen_destroy_window(win);
+            screen_destroy_context(ctx);
+            scdiag::log("CID close surface=1380 native=%lld",old);
+        }
+        ctx=win=0;base=LmOrderPlan();width=height=0;nativeId=0;active=false;
     }
     bool show(const Raster &p,const Settings &s) {
-        int key=s.v[Size]*2+s.v[Bottom];
-        if(win && key!=geometry) close();
-        geometry=key;
-        if(!win && !open(s)) {close();return false;}
-        LmOrderPlan now;
-        if(!readOrder(true,now) || !lmOrderSame(now.own,now.ownCount,base.own,base.ownCount)) {
-            reason=scdiag::CID_ORDER;
-            close();
-            return false;
+        (void)s;
+        if(!win) {
+            if(!open()) {return false;}
+        } else if(!active) {
+            if(!activate()) return false;
+        } else {
+            if(!verifyOrder()) return false;
         }
-        if(!post(&p)) {reason=scdiag::CID_POST;close();return false;}
+        if(!post(&p)) {reason=scdiag::CID_POST;return false;}
+        reason=scdiag::CID_SHOWN;
+        return true;
+    }
+    bool show(const Alert &a,int speed,bool over,const Settings &s) {
+        if(!win) {
+            if(!open()) return false;
+        } else if(!active) {
+            if(!activate()) return false;
+        } else {
+            if(!verifyOrder()) return false;
+        }
+        Raster p=overlay(a,speed,over,s,width,height);
+        if(!post(&p)) {reason=scdiag::CID_POST;return false;}
         reason=scdiag::CID_SHOWN;
         return true;
     }
@@ -232,7 +396,7 @@ class Worker {
     pthread_cond_t wake;
     pthread_t thread;
     bool started,quit,show;
-    unsigned stamp,serial;
+    unsigned stamp,serial,lastPush;
     Alert alert;
     int speed;
     bool warning;
@@ -276,10 +440,10 @@ class Worker {
             int result=0;
             unsigned reason=scdiag::CID_HIDDEN;
             if(on && scdiag::now()-now<1800) {
-                result=window.show(pill(a,kmh,over,opts),opts)?1:-1;
+                result=window.show(a,kmh,over,opts)?1:-1;
                 reason=result==1?scdiag::CID_SHOWN:window.lastReason();
             } else {
-                window.close();
+                window.hide();
                 reason=scdiag::CID_HIDDEN;
             }
             int order[4]={0,0,0,0};
@@ -304,7 +468,7 @@ class Worker {
         return NULL;
     }
 public:
-    Worker():started(false),quit(false),show(false),stamp(0),serial(0),speed(0),warning(false),
+    Worker():started(false),quit(false),show(false),stamp(0),serial(0),lastPush(0),speed(0),warning(false),
              diagResult(0),diagReason(scdiag::CID_HIDDEN),diagOrderCount(0) {
         for(unsigned i=0;i<4;i++) diagOrder[i]=0;
         pthread_mutex_init(&lock,NULL);pthread_cond_init(&wake,NULL);
@@ -322,9 +486,19 @@ public:
             started=pthread_create(&thread,NULL,run,this)==0;
             if(!started) {scdiag::log("CID thread failed");return;}
         }
+        const unsigned now=scdiag::now();
         pthread_mutex_lock(&lock);
-        show=want;alert=a;speed=kmh;warning=over;options=o;stamp=scdiag::now();++serial;
-        pthread_cond_signal(&wake);
+        bool changed=show!=want || speed!=kmh || warning!=over ||
+            alert.id!=a.id || alert.type!=a.type || alert.metres!=a.metres || alert.limit!=a.limit ||
+            alert.range!=a.range || alert.rear!=a.rear ||
+            memcmp(options.v,o.v,sizeof(o.v))!=0;
+        show=want;alert=a;speed=kmh;warning=over;options=o;stamp=now;
+        // LayerManager work is expensive: wake immediately on a change and otherwise revalidate once a second.
+        if(changed || !lastPush || now-lastPush>=1000) {
+            ++serial;
+            lastPush=now;
+            pthread_cond_signal(&wake);
+        }
         pthread_mutex_unlock(&lock);
     }
     void close() {
