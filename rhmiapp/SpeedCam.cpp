@@ -352,9 +352,9 @@ static void finalize(PluginApp *self) {
 static PluginApp *create(IDispatcher &d, const char *name, const Bundle &p,
                          const Bundle &c) {
 #ifdef SC_LIVE
-  scdiag::log("create version=0.6.2 uid=%d",int(getuid()));
+  scdiag::log("create version=0.7.10 build=%s ipc=0x%08X uid=%d",gps::buildId,gps::version,int(getuid()));
 #else
-  scdiag::log("create version=0.3.0");
+  scdiag::log("create version=0.7.10 build=%s ipc=0x%08X",gps::buildId,gps::version);
 #endif
   void *m = ::operator new(512);
   memset(m, 0, 512);

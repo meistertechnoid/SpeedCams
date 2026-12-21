@@ -189,7 +189,7 @@ int main(int argc,char **argv) {
     unsigned lastDbCmdStamp=0;
     bool forceDbReload=true;
     int owner=argc==2?atoi(argv[1]):0;
-    scdiag::log("daemon 0.6.2 owner=%d uid=%d",owner,int(getuid()));
+    scdiag::log("daemon 0.7.10 build=%s ipc=0x%08X owner=%d uid=%d",gps::buildId,gps::version,owner,int(getuid()));
     if(owner<=1 || !name_attach(NULL,"nbt-speedcamsd",0)) {
         scdiag::log("daemon attach failed err=%d",errno);return 1;
     }

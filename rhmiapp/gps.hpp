@@ -77,4 +77,10 @@ inline unsigned checksum(const Sample &s) {
     return h;
 }
 const unsigned version=0x53430706;
+// Content hash supplied by tools/build/build.py; a local/test build without it
+// still has an explicit, reproducible marker.
+#ifndef SC_BUILD_ID
+#define SC_BUILD_ID "0.7.10-dev"
+#endif
+const char buildId[]=SC_BUILD_ID;
 }
