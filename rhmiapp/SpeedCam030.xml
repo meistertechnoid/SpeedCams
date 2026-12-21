@@ -5,13 +5,41 @@
     </entryButton>
     <actions>
       <hmiAction id="5" target="10"/>
+    <raAction id="835"/>
+    <raAction id="836"/>
+    <raAction id="837"/>
+    <raAction id="838"/>
+    <raAction id="839"/>
+    <raAction id="840"/>
+    <raAction id="842"/>
+    <raAction id="1400"/>
+    <raAction id="1401"/>
+    <raAction id="1402"/>
+    <raAction id="1403"/>
+    <raAction id="1404"/>
+    <raAction id="1405"/>
+    <raAction id="1406"/>
+    <raAction id="1407"/>
+    <raAction id="1408"/>
+    <raAction id="1409"/>
+    <raAction id="1410"/>
+    <raAction id="1411"/>
+    <raAction id="1412"/>
+    <raAction id="1413"/>
+    <raAction id="1414"/>
+    <raAction id="1415"/>
+    <raAction id="1416"/>
+    <raAction id="1417"/>
+    <raAction id="1418"/>
+    <raAction id="1419"/>
+    <raAction id="1420"/>
+    <raAction id="1438"/>
+    <raAction id="1439"/>
+    <raAction id="1440"/>
+    <raAction id="1441"/>
     <raAction id="300"/>
-      <raAction id="301"/>
-      <raAction id="302"/>
-      <raAction id="303"/>
       <raAction id="304"/>
       <raAction id="305"/>
-      <raAction id="306"/>
       <hmiAction id="20" target="11"/>
       <hmiAction id="21" target="12"/>
       <hmiAction id="22" target="13"/>
@@ -20,7 +48,6 @@
       <hmiAction id="25" target="16"/>
       <hmiAction id="26" target="17"/>
       <hmiAction id="27" target="18"/>
-    <raAction id="800"/>
       <raAction id="801"/>
       <raAction id="802"/>
       <raAction id="803"/>
@@ -31,29 +58,7 @@
       <raAction id="808"/>
       <raAction id="809"/>
       <raAction id="810"/>
-      <raAction id="811"/>
-      <raAction id="812"/>
-      <raAction id="813"/>
-      <raAction id="814"/>
-      <raAction id="815"/>
-      <raAction id="816"/>
-      <raAction id="817"/>
-      <raAction id="818"/>
-      <raAction id="819"/>
-      <raAction id="820"/>
-      <raAction id="821"/>
-      <raAction id="822"/>
-      <raAction id="823"/>
-      <raAction id="824"/>
-      <raAction id="825"/>
-      <raAction id="826"/>
-      <raAction id="827"/>
-      <raAction id="828"/>
-      <raAction id="829"/>
-      <raAction id="830"/>
       <hmiAction id="831" target="50"/>
-      <hmiAction id="832" target="51"/>
-      <hmiAction id="833" target="52"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1">
@@ -63,12 +68,8 @@
 
       <raListModel id="181" modelType="Richtext"/>
     <textIdModel id="400" textId="500"><synonyms/></textIdModel>
-      <textIdModel id="401" textId="510"><synonyms/></textIdModel>
-      <textIdModel id="402" textId="522"><synonyms/></textIdModel>
-      <textIdModel id="403" textId="530"><synonyms/></textIdModel>
       <textIdModel id="404" textId="540"><synonyms/></textIdModel>
       <textIdModel id="405" textId="550"><synonyms/></textIdModel>
-      <textIdModel id="406" textId="560"><synonyms/></textIdModel>
       <raDataModel id="200" modelType="Richtext"/>
       <raDataModel id="201" modelType="Richtext"/>
       <raDataModel id="202" modelType="Richtext"/>
@@ -84,6 +85,64 @@
       <raDataModel id="212" modelType="Richtext"/>
       <raDataModel id="213" modelType="Richtext"/>
       <raDataModel id="214" modelType="Richtext"/>
+      <raDataModel id="223" modelType="Richtext"/>
+      <raDataModel id="224" modelType="Richtext"/>
+      <raDataModel id="225" modelType="Richtext"/>
+      <raDataModel id="226" modelType="Richtext"/>
+      <raDataModel id="227" modelType="Richtext"/>
+      <imageIdModel id="3000" imageId="55000"/>
+      <imageIdModel id="3001" imageId="55000"/>
+      <imageIdModel id="3002" imageId="55000"/>
+      <imageIdModel id="3003" imageId="55000"/>
+      <imageIdModel id="3004" imageId="55000"/>
+      <imageIdModel id="3005" imageId="55000"/>
+      <imageIdModel id="3006" imageId="55000"/>
+      <imageIdModel id="3007" imageId="55000"/>
+      <imageIdModel id="3008" imageId="55000"/>
+      <imageIdModel id="3009" imageId="55000"/>
+      <imageIdModel id="3010" imageId="55000"/>
+      <imageIdModel id="3011" imageId="55000"/>
+      <imageIdModel id="3012" imageId="55000"/>
+      <imageIdModel id="3013" imageId="55000"/>
+      <imageIdModel id="3014" imageId="55000"/>
+      <imageIdModel id="3015" imageId="55000"/>
+      <imageIdModel id="3016" imageId="55000"/>
+      <imageIdModel id="3017" imageId="55000"/>
+      <imageIdModel id="3018" imageId="55000"/>
+      <imageIdModel id="3019" imageId="55000"/>
+      <imageIdModel id="3020" imageId="55000"/>
+      <imageIdModel id="3021" imageId="55000"/>
+      <imageIdModel id="3022" imageId="55000"/>
+      <imageIdModel id="3023" imageId="55000"/>
+      <imageIdModel id="3024" imageId="55000"/>
+      <imageIdModel id="3025" imageId="55000"/>
+      <imageIdModel id="3026" imageId="55000"/>
+      <imageIdModel id="3027" imageId="55000"/>
+      <imageIdModel id="3028" imageId="55000"/>
+      <imageIdModel id="3029" imageId="55000"/>
+      <imageIdModel id="3030" imageId="55000"/>
+      <imageIdModel id="3031" imageId="55000"/>
+      <imageIdModel id="3032" imageId="55000"/>
+      <imageIdModel id="3033" imageId="55000"/>
+      <imageIdModel id="3034" imageId="55000"/>
+      <imageIdModel id="3035" imageId="55000"/>
+      <imageIdModel id="3036" imageId="55000"/>
+      <imageIdModel id="3037" imageId="55000"/>
+      <imageIdModel id="3038" imageId="55000"/>
+      <imageIdModel id="3039" imageId="55000"/>
+      <imageIdModel id="3040" imageId="55000"/>
+      <imageIdModel id="3041" imageId="55000"/>
+      <imageIdModel id="3042" imageId="55000"/>
+      <imageIdModel id="3043" imageId="55000"/>
+      <imageIdModel id="3044" imageId="55000"/>
+      <imageIdModel id="3045" imageId="55000"/>
+      <imageIdModel id="3046" imageId="55000"/>
+      <imageIdModel id="3047" imageId="55000"/>
+      <imageIdModel id="3048" imageId="55000"/>
+      <imageIdModel id="3049" imageId="55000"/>
+      <imageIdModel id="3050" imageId="55041"/>
+      <imageIdModel id="3051" imageId="55040"/>
+      <imageIdModel id="3052" imageId="55042"/>
       <textIdModel id="40" textId="60"><synonyms/></textIdModel>
       <textIdModel id="41" textId="61"><synonyms/></textIdModel>
       <textIdModel id="42" textId="62"><synonyms/></textIdModel>
@@ -92,7 +151,6 @@
       <textIdModel id="45" textId="65"><synonyms/></textIdModel>
       <textIdModel id="46" textId="66"><synonyms/></textIdModel>
       <textIdModel id="47" textId="67"><synonyms/></textIdModel>
-    <textIdModel id="700" textId="1000"><synonyms/></textIdModel>
       <textIdModel id="701" textId="1010"><synonyms/></textIdModel>
       <textIdModel id="702" textId="1020"><synonyms/></textIdModel>
       <textIdModel id="703" textId="1030"><synonyms/></textIdModel>
@@ -103,30 +161,71 @@
       <textIdModel id="708" textId="1080"><synonyms/></textIdModel>
       <textIdModel id="709" textId="1090"><synonyms/></textIdModel>
       <textIdModel id="710" textId="1100"><synonyms/></textIdModel>
-      <textIdModel id="711" textId="1110"><synonyms/></textIdModel>
-      <textIdModel id="712" textId="1120"><synonyms/></textIdModel>
-      <textIdModel id="713" textId="1130"><synonyms/></textIdModel>
-      <textIdModel id="714" textId="1140"><synonyms/></textIdModel>
-      <textIdModel id="715" textId="1150"><synonyms/></textIdModel>
-      <textIdModel id="716" textId="1160"><synonyms/></textIdModel>
-      <textIdModel id="717" textId="1170"><synonyms/></textIdModel>
-      <textIdModel id="718" textId="1180"><synonyms/></textIdModel>
-      <textIdModel id="719" textId="1190"><synonyms/></textIdModel>
-      <textIdModel id="720" textId="1200"><synonyms/></textIdModel>
-      <textIdModel id="721" textId="1210"><synonyms/></textIdModel>
-      <textIdModel id="722" textId="1220"><synonyms/></textIdModel>
-      <textIdModel id="723" textId="1230"><synonyms/></textIdModel>
-      <textIdModel id="724" textId="1240"><synonyms/></textIdModel>
-      <textIdModel id="725" textId="1250"><synonyms/></textIdModel>
-      <textIdModel id="726" textId="1260"><synonyms/></textIdModel>
-      <textIdModel id="727" textId="1270"><synonyms/></textIdModel>
-      <textIdModel id="728" textId="1280"><synonyms/></textIdModel>
-      <textIdModel id="729" textId="1290"><synonyms/></textIdModel>
-      <textIdModel id="730" textId="1300"><synonyms/></textIdModel>
       <textIdModel id="731" textId="1310"><synonyms/></textIdModel>
-      <textIdModel id="732" textId="1320"><synonyms/></textIdModel>
-      <textIdModel id="733" textId="1330"><synonyms/></textIdModel>
-      <raDataModel id="215" modelType="Richtext"/>
+      <textIdModel id="736" textId="1342"><synonyms/></textIdModel>
+      <textIdModel id="737" textId="1343"><synonyms/></textIdModel>
+      <textIdModel id="738" textId="1344"><synonyms/></textIdModel>
+      <textIdModel id="739" textId="1345"><synonyms/></textIdModel>
+      <textIdModel id="740" textId="1346"><synonyms/></textIdModel>
+      <textIdModel id="741" textId="1350"><synonyms/></textIdModel>
+      <textIdModel id="743" textId="1360"><synonyms/></textIdModel>
+      <raDataModel id="222" modelType="Richtext"/>
+      <raDataModel id="216" modelType="Richtext"/>
+      <raDataModel id="217" modelType="Richtext"/>
+      <raDataModel id="218" modelType="Richtext"/>
+      <raDataModel id="219" modelType="Richtext"/>
+      <raDataModel id="220" modelType="Richtext"/>
+      <raDataModel id="221" modelType="Richtext"/>
+      <textIdModel id="3060" textId="510"><synonyms/></textIdModel>
+      <textIdModel id="3061" textId="511"><synonyms/></textIdModel>
+      <textIdModel id="3062" textId="512"><synonyms/></textIdModel>
+      <textIdModel id="3063" textId="520"><synonyms/></textIdModel>
+      <textIdModel id="3064" textId="521"><synonyms/></textIdModel>
+      <textIdModel id="3065" textId="522"><synonyms/></textIdModel>
+      <textIdModel id="3066" textId="531"><synonyms/></textIdModel>
+      <textIdModel id="3067" textId="532"><synonyms/></textIdModel>
+      <textIdModel id="3068" textId="560"><synonyms/></textIdModel>
+      <textIdModel id="3069" textId="561"><synonyms/></textIdModel>
+      <textIdModel id="3070" textId="562"><synonyms/></textIdModel>
+      <textIdModel id="3071" textId="563"><synonyms/></textIdModel>
+      <textIdModel id="3072" textId="1000"><synonyms/></textIdModel>
+      <textIdModel id="3073" textId="1001"><synonyms/></textIdModel>
+      <textIdModel id="3074" textId="1002"><synonyms/></textIdModel>
+      <textIdModel id="3075" textId="1110"><synonyms/></textIdModel>
+      <textIdModel id="3076" textId="1111"><synonyms/></textIdModel>
+      <textIdModel id="3077" textId="1112"><synonyms/></textIdModel>
+      <textIdModel id="3078" textId="1120"><synonyms/></textIdModel>
+      <textIdModel id="3079" textId="1121"><synonyms/></textIdModel>
+      <textIdModel id="3080" textId="1122"><synonyms/></textIdModel>
+      <raBoolModel id="3100"/>
+      <raBoolModel id="3101"/>
+      <raBoolModel id="3102"/>
+      <raBoolModel id="3103"/>
+      <raBoolModel id="3104"/>
+      <raBoolModel id="3105"/>
+      <raBoolModel id="3106"/>
+      <raBoolModel id="3107"/>
+      <raBoolModel id="3108"/>
+      <raBoolModel id="3109"/>
+      <raBoolModel id="3110"/>
+      <raBoolModel id="3111"/>
+      <raBoolModel id="3112"/>
+      <raBoolModel id="3113"/>
+      <raBoolModel id="3114"/>
+      <raBoolModel id="3115"/>
+      <raBoolModel id="3116"/>
+      <raBoolModel id="3117"/>
+      <raBoolModel id="3118"/>
+      <raBoolModel id="3119"/>
+      <raBoolModel id="3120"/>
+      <textIdModel id="3142" textId="533"><synonyms/></textIdModel>
+      <textIdModel id="3143" textId="534"><synonyms/></textIdModel>
+      <textIdModel id="3144" textId="535"><synonyms/></textIdModel>
+      <textIdModel id="3145" textId="536"><synonyms/></textIdModel>
+      <raBoolModel id="3138"/>
+      <raBoolModel id="3139"/>
+      <raBoolModel id="3140"/>
+      <raBoolModel id="3141"/>
     </models>
     <hmiStates>
       <hmiState id="10" text="SpeedCam">
@@ -140,21 +239,82 @@
           <button action="26" id="86" model="46" text="SpeedCam"/>
           <button action="27" id="87" model="47" text="SpeedCam"/>
           <button action="831" id="1131" model="731" text="SpeedCam"/>
-          <button action="832" id="1132" model="732" text="SpeedCam"/>
-          <button action="833" id="1133" model="733" text="SpeedCam"/>
+          
+          
         </components>
       </hmiState>
-    <hmiState id="11" parentId="10" text="SpeedCam" textModel="40"><components><label id="900" model="200" text="SpeedCam"/><label id="901" model="201" text="SpeedCam"/></components></hmiState>
+    <hmiState id="11" parentId="10" text="SpeedCam" textModel="40">
+      <components>
+        <label id="920" model="216" text="SpeedCam"/>
+        <label id="921" model="217" text="SpeedCam"/>
+        <label id="922" model="218" text="SpeedCam"/>
+        <label id="923" model="219" text="SpeedCam"/>
+        <label id="924" model="220" text="SpeedCam"/>
+        <label id="925" model="221" text="SpeedCam"/>
+        <image id="1051" model="3051"><properties><property id="3" value="false"/><property id="9" value="638"/><property id="10" value="452"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1000" model="3000"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1001" model="3001"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1002" model="3002"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1003" model="3003"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1004" model="3004"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1005" model="3005"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1006" model="3006"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1007" model="3007"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1008" model="3008"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1009" model="3009"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1010" model="3010"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1011" model="3011"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1012" model="3012"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1013" model="3013"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1014" model="3014"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1015" model="3015"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1016" model="3016"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1017" model="3017"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1018" model="3018"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1019" model="3019"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1020" model="3020"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1021" model="3021"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1022" model="3022"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1023" model="3023"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1024" model="3024"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1025" model="3025"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1026" model="3026"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1027" model="3027"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1028" model="3028"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1029" model="3029"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1030" model="3030"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1031" model="3031"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1032" model="3032"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1033" model="3033"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1034" model="3034"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1035" model="3035"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1036" model="3036"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1037" model="3037"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1038" model="3038"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1039" model="3039"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1040" model="3040"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1041" model="3041"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1042" model="3042"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1043" model="3043"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1044" model="3044"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1045" model="3045"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1046" model="3046"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1047" model="3047"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1048" model="3048"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1049" model="3049"><properties><property id="3" value="false"/><property id="9" value="48"/><property id="10" value="48"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="1050" model="3050"><properties><property id="3" value="false"/><property id="9" value="64"/><property id="10" value="64"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <image id="951" model="3052"><properties><property id="3" value="false"/><property id="9" value="190"/><property id="10" value="49"/><property id="20" value="0"/><property id="21" value="0"/></properties></image>
+        <label id="930" model="227" text="SpeedCam"><properties><property id="3" value="false"/><property id="9" value="190"/><property id="10" value="49"/><property id="20" value="0"/><property id="21" value="0"/></properties></label>
+      </components>
+    </hmiState>
       <hmiState id="12" parentId="10" text="SpeedCam" textModel="41"><components><label id="902" model="202" text="SpeedCam"/><label id="903" model="203" text="SpeedCam"/><label id="914" model="214" text="SpeedCam"/></components></hmiState>
-      <hmiState id="13" parentId="10" text="SpeedCam" textModel="42"><components><button action="300" id="600" model="400" text="Setting"/><button action="301" id="601" model="401" text="Setting"/><button action="302" id="602" model="402" text="Setting"/><button action="303" id="603" model="403" text="Setting"/><label id="904" model="204" text="SpeedCam"/></components></hmiState>
-      <hmiState id="14" parentId="10" text="SpeedCam" textModel="43"><components><button action="304" id="604" model="404" text="Setting"/><button action="800" id="1100" model="700" text="SpeedCam"/><button action="801" id="1101" model="701" text="SpeedCam"/><button action="802" id="1102" model="702" text="SpeedCam"/><button action="803" id="1103" model="703" text="SpeedCam"/><button action="804" id="1104" model="704" text="SpeedCam"/><button action="805" id="1105" model="705" text="SpeedCam"/><label id="905" model="205" text="SpeedCam"/></components></hmiState>
-      <hmiState id="15" parentId="10" text="SpeedCam" textModel="44"><components><button action="305" id="605" model="405" text="Setting"/><button action="306" id="606" model="406" text="Setting"/><label id="906" model="206" text="SpeedCam"/></components></hmiState>
-      <hmiState id="16" parentId="10" text="SpeedCam" textModel="45"><components><label id="907" model="207" text="SpeedCam"/><label id="908" model="208" text="SpeedCam"/></components></hmiState>
-      <hmiState id="17" parentId="10" text="SpeedCam" textModel="46"><components><label id="909" model="209" text="SpeedCam"/><label id="910" model="210" text="SpeedCam"/><label id="911" model="211" text="SpeedCam"/></components></hmiState>
+      <hmiState id="13" parentId="10" text="SpeedCam" textModel="42"><components><button action="300" id="600" model="400" text="Setting"/><radiobutton action="1400" id="2000" model="3100" text="SpeedCam" textModel="3060"/><radiobutton action="1401" id="2001" model="3101" text="SpeedCam" textModel="3061"/><radiobutton action="1402" id="2002" model="3102" text="SpeedCam" textModel="3062"/><radiobutton action="1403" id="2003" model="3103" text="SpeedCam" textModel="3063"/><radiobutton action="1404" id="2004" model="3104" text="SpeedCam" textModel="3064"/><radiobutton action="1405" id="2005" model="3105" text="SpeedCam" textModel="3065"/><checkbox action="1406" id="2006" model="3106" text="SpeedCam" textModel="3066"/><checkbox action="1438" id="2038" model="3138" text="SpeedCam" textModel="3142"/><checkbox action="1439" id="2039" model="3139" text="SpeedCam" textModel="3143"/><checkbox action="1440" id="2040" model="3140" text="SpeedCam" textModel="3144"/><checkbox action="1441" id="2041" model="3141" text="SpeedCam" textModel="3145"/><checkbox action="1407" id="2007" model="3107" text="SpeedCam" textModel="3067"/><label id="904" model="204" text="SpeedCam"/></components></hmiState>
+      <hmiState id="14" parentId="10" text="SpeedCam" textModel="43"><components><button action="304" id="604" model="404" text="Setting"/><radiobutton action="1412" id="2012" model="3112" text="SpeedCam" textModel="3072"/><radiobutton action="1413" id="2013" model="3113" text="SpeedCam" textModel="3073"/><radiobutton action="1414" id="2014" model="3114" text="SpeedCam" textModel="3074"/><button action="801" id="1101" model="701" text="SpeedCam"/><button action="802" id="1102" model="702" text="SpeedCam"/><button action="803" id="1103" model="703" text="SpeedCam"/><button action="804" id="1104" model="704" text="SpeedCam"/><button action="805" id="1105" model="705" text="SpeedCam"/><button action="840" id="613" model="741" text="SpeedCam"/><button action="842" id="614" model="743" text="SpeedCam"/><label id="905" model="205" text="SpeedCam"/></components></hmiState>
+      <hmiState id="15" parentId="10" text="SpeedCam" textModel="44"><components><button action="305" id="605" model="405" text="Setting"/><radiobutton action="1408" id="2008" model="3108" text="SpeedCam" textModel="3068"/><radiobutton action="1409" id="2009" model="3109" text="SpeedCam" textModel="3069"/><radiobutton action="1410" id="2010" model="3110" text="SpeedCam" textModel="3070"/><radiobutton action="1411" id="2011" model="3111" text="SpeedCam" textModel="3071"/><label id="906" model="206" text="SpeedCam"/><label id="915" model="222" text="SpeedCam"/></components></hmiState>
+      <hmiState id="16" parentId="10" text="SpeedCam" textModel="45"><components><label id="907" model="207" text="SpeedCam"/><label id="908" model="208" text="SpeedCam"/><button action="837" id="610" model="738" text="SpeedCam"/><button action="838" id="611" model="739" text="SpeedCam"/><button action="839" id="612" model="740" text="SpeedCam"/><label id="916" model="223" text="SpeedCam"/><label id="917" model="224" text="SpeedCam"/><label id="918" model="225" text="SpeedCam"/><label id="919" model="226" text="SpeedCam"/></components></hmiState>
+      <hmiState id="17" parentId="10" text="SpeedCam" textModel="46"><components><button action="835" id="608" model="736" text="SpeedCam"/><button action="836" id="609" model="737" text="SpeedCam"/><label id="909" model="209" text="SpeedCam"/><label id="910" model="210" text="SpeedCam"/><label id="911" model="211" text="SpeedCam"/></components></hmiState>
       <hmiState id="18" parentId="10" text="SpeedCam" textModel="47"><components><label id="912" model="212" text="SpeedCam"/><label id="913" model="213" text="SpeedCam"/></components></hmiState>
-    <hmiState id="50" parentId="10" text="SpeedCam" textModel="731"><components><button action="806" id="1106" model="706" text="SpeedCam"/><button action="807" id="1107" model="707" text="SpeedCam"/><button action="808" id="1108" model="708" text="SpeedCam"/><button action="809" id="1109" model="709" text="SpeedCam"/><button action="810" id="1110" model="710" text="SpeedCam"/><button action="811" id="1111" model="711" text="SpeedCam"/><button action="812" id="1112" model="712" text="SpeedCam"/></components></hmiState>
-      <hmiState id="51" parentId="10" text="SpeedCam" textModel="732"><components><button action="817" id="1117" model="717" text="SpeedCam"/><button action="818" id="1118" model="718" text="SpeedCam"/><button action="819" id="1119" model="719" text="SpeedCam"/><button action="820" id="1120" model="720" text="SpeedCam"/><button action="821" id="1121" model="721" text="SpeedCam"/><button action="822" id="1122" model="722" text="SpeedCam"/><button action="823" id="1123" model="723" text="SpeedCam"/><button action="824" id="1124" model="724" text="SpeedCam"/><button action="825" id="1125" model="725" text="SpeedCam"/><button action="826" id="1126" model="726" text="SpeedCam"/><button action="827" id="1127" model="727" text="SpeedCam"/><button action="828" id="1128" model="728" text="SpeedCam"/><button action="829" id="1129" model="729" text="SpeedCam"/><button action="830" id="1130" model="730" text="SpeedCam"/><label id="1160" model="215" text="SpeedCam"/></components></hmiState>
-      <hmiState id="52" parentId="10" text="SpeedCam" textModel="733"><components><button action="813" id="1113" model="713" text="SpeedCam"/><button action="814" id="1114" model="714" text="SpeedCam"/><button action="815" id="1115" model="715" text="SpeedCam"/><button action="816" id="1116" model="716" text="SpeedCam"/></components></hmiState>
+    <hmiState id="50" parentId="10" text="SpeedCam" textModel="731"><components><button action="806" id="1106" model="706" text="SpeedCam"/><button action="807" id="1107" model="707" text="SpeedCam"/><button action="808" id="1108" model="708" text="SpeedCam"/><button action="809" id="1109" model="709" text="SpeedCam"/><button action="810" id="1110" model="710" text="SpeedCam"/><radiobutton action="1415" id="2015" model="3115" text="SpeedCam" textModel="3075"/><radiobutton action="1416" id="2016" model="3116" text="SpeedCam" textModel="3076"/><radiobutton action="1417" id="2017" model="3117" text="SpeedCam" textModel="3077"/><radiobutton action="1418" id="2018" model="3118" text="SpeedCam" textModel="3078"/><radiobutton action="1419" id="2019" model="3119" text="SpeedCam" textModel="3079"/><radiobutton action="1420" id="2020" model="3120" text="SpeedCam" textModel="3080"/></components></hmiState>
     </hmiStates>
     <hmiViews>
       <pad id="180" applicationType="OnlineServices" layoutType="1" model="181" textModel="3" iconModel="4" action="5" weight="200" entryButtonFocusID="32751" widgetName="LT_Label_ID6L_Pad_1Row_1TextCentered">

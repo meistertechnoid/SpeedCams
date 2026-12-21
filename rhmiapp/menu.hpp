@@ -1,112 +1,342 @@
 #pragma once
+#include "interface_icons.hpp"
+#include "gps.hpp"
+#include "db_command.hpp"
+#include "localization.hpp"
+#include "utf8.hpp"
+#include "radar_layout.hpp"
+#include <string.h>
 namespace ui {
+static const char* T(const char* ru,const char* en,const char* de) {
+    return loc::tr(ru,en,de);
+}
+static bool textValid[32];
+static char textLast[32][192];
+static void resetTextCache() {
+    for(unsigned i=0;i<32;i++) { textValid[i]=false; textLast[i][0]=0; }
+}
 static void line(unsigned model,const char* text) {
-    unsigned short buf[192];
-    unsigned n=0;
-    for(const unsigned char *p=(const unsigned char*)text;*p && n<191;++p) {
-        if(*p<128) buf[n++]=*p;
-        else if((*p&224)==192 && p[1]) {
-            buf[n++]=((*p&31)<<6)|(p[1]&63); ++p;
+    if(model>=200 && model<232) {
+        const unsigned i=model-200;
+        if(textValid[i] && !strcmp(textLast[i],text?text:"")) return;
+        if(text && strlen(text)<sizeof(textLast[i])) {
+            strcpy(textLast[i],text);
+            textValid[i]=true;
         }
     }
-    buf[n]=0;
+    unsigned short buf[192];
+    utf8::toUtf16(text?text:"",buf,192);
     app->updateModel(model,BasicString<unsigned short>(buf));
+}
+static unsigned imageLast[3072]={0};
+static unsigned char checkedLast[4096]={0};
+static void resetImages() {
+    resetTextCache();
+    for(unsigned i=0;i<sizeof(imageLast)/sizeof(imageLast[0]);i++) imageLast[i]=0;
+    for(unsigned i=0;i<sizeof(checkedLast);i++) checkedLast[i]=0;
+}
+static void setChecked(unsigned model,bool on) {
+    const unsigned char value=on?2:1;
+    if(model<sizeof(checkedLast)) {
+        if(checkedLast[model]==value) return;
+        checkedLast[model]=value;
+    }
+    app->updateModel(model,on);
+}
+static void setImage(unsigned model,unsigned id) {
+    if(model<sizeof(imageLast)/sizeof(imageLast[0])) {
+        if(imageLast[model]==id) return;
+        imageLast[model]=id;
+    }
+    app->updateModel(model,ImageID(id));
 }
 #ifdef SC_LIVE
 static display::Settings output;
+static unsigned dbPendingStamp;
 static void syncDisplay() {
-    for(unsigned i=0;i<display::Count;i++) app->updateModel(700+i,TextID(1000+i*10+output.v[i]));
+    for(unsigned i=1;i<=10;i++)
+        app->updateModel(700+i,TextID(1000+i*10+output.v[i]));
+    app->updateModel(741,TextID(1350+output.v[display::DistanceOff]));
+    app->updateModel(743,TextID(1360+output.v[display::TypeScroll]));
 }
-template<unsigned I> static bool control(void*,const Parcel&) {
+static void syncCheckedGroup(const unsigned *models,unsigned count,unsigned value) {
+    for(unsigned i=0;i<count;++i) setChecked(models[i],i==value);
+}
+static void syncControls() {
+    static const unsigned distance[]={3100,3101,3102};
+    static const unsigned threshold[]={3103,3104,3105};
+    static const unsigned volume[]={3108,3109,3110,3111};
+    syncCheckedGroup(distance,3,prefs::get(1));
+    syncCheckedGroup(threshold,3,prefs::get(2));
+    const unsigned filter=prefs::filterMask();
+    setChecked(3106,(filter&0x01u)!=0); // stationary
+    setChecked(3138,(filter&0x02u)!=0); // DPS post
+    setChecked(3139,(filter&0x04u)!=0); // red light / STOP
+    setChecked(3140,(filter&0x08u)!=0); // section / paired
+    setChecked(3141,(filter&0x10u)!=0); // mobile / tripod
+    setChecked(3107,(filter&0x20u)!=0); // average speed
+    syncCheckedGroup(volume,4,prefs::get(6));
+#ifdef SC_LIVE
+    static const unsigned mode[]={3112,3113,3114};
+    static const unsigned size[]={3115,3116,3117};
+    static const unsigned opacity[]={3118,3119,3120};
+    syncCheckedGroup(mode,3,output.v[display::Mode]);
+    syncCheckedGroup(size,3,output.v[display::Size]);
+    syncCheckedGroup(opacity,3,output.v[display::Opacity]);
+#endif
+}
+template<unsigned I> static bool optionControl(void*,const Parcel&) {
     if(!running || !app) return false;
-    if(I<display::Count) {
-        bool ok=output.cycle(I);
-        scdiag::log("display option=%u saved=%d",I,ok);
-        syncDisplay();
-    } else {
-        display::Request req={};
-        bool ok=req.send(I-display::Count+1);
-        scdiag::log("test request=%u ok=%d",req.kind,ok);
-        line(215,!ok?"Ошибка запуска":req.kind==display::Stop || req.kind==display::Release?"Остановлено":"Тест до 15 с");
-    }
+    bool ok=output.cycle(I);
+    scdiag::log("display option=%u value=%u saved=%d",I,output.v[I],ok);
+    syncDisplay();
+    syncControls();
     return true;
 }
+template<unsigned I,unsigned V> static bool displaySet(void*,const Parcel&) {
+    if(!running || !app) return false;
+    const bool ok=output.set(I,V);
+    scdiag::log("display option=%u value=%u saved=%d",I,output.v[I],ok?1:0);
+    syncDisplay();
+    syncControls();
+    return true;
+}
+static bool appStop(void*,const Parcel&) {
+    if(!running || !app) return false;
+    const bool ok=gps::stopDaemon();
+    scdiag::log("menu app stop ok=%d",ok?1:0);
+    return true;
+}
+static bool appStart(void*,const Parcel&) {
+    if(!running || !app) return false;
+    const bool ok=gps::startDaemon();
+    scdiag::log("menu app start ok=%d",ok?1:0);
+    return true;
+}
+static bool dbCommand(unsigned action) {
+    if(!running || !app) return false;
+    const unsigned stamp=scdiag::now();
+    const bool ok=dbcmd::writeRequest(dbcmd::path,stamp,action);
+    scdiag::log("menu db action=%u ok=%d stamp=%u",action,ok?1:0,stamp);
+    if(ok) dbPendingStamp=stamp;
+    line(226,!ok?T("Ошибка команды","Command error","Befehlsfehler"):
+             T("Выполняется…","Running…","Lauft…"));
+    return true;
+}
+static bool dbAdd(void*,const Parcel&) { return dbCommand(gps::DB_ACTION_ADD); }
+static bool dbUpdate(void*,const Parcel&) { return dbCommand(gps::DB_ACTION_UPDATE); }
+static bool dbDelete(void*,const Parcel&) { return dbCommand(gps::DB_ACTION_DELETE); }
+static const char* dbSourceText(unsigned source) {
+    switch(source) {
+        case gps::DB_SOURCE_USER: return T("своя (USB)","user (USB)","eigene (USB)");
+        case gps::DB_SOURCE_BUILTIN: return T("встроенная","built-in","eingebaut");
+        default: return T("нет базы","no database","keine Datenbank");
+    }
+}
+static char cwbFieldGlyph(unsigned v) {
+    if(v&(1u<<11)) return '!';
+    const unsigned vis=v&3u, owner=(v>>2)&3u, preparing=(v>>4)&1u, role=(v>>5)&7u;
+    if(owner==1u) return vis==2?'S':preparing?'P':vis==1?'H':'O';
+    if(role==2u) return vis==2?'N':vis==1?'h':'n';
+    if(role==3u) return 'R';
+    if(role==4u) return 'C';
+    if(role==5u) return 'E';
+    if(role==6u) return 'Q';
+    if(vis==2) return 'v';
+    if(vis==1) return 'h';
+    return '?';
+}
+static const char* dbStatusText(const gps::Sample &s,char* out,size_t n) {
+    if(!out || !n) return "";
+    out[0]=0;
+    switch(s.dbOpResult) {
+        case gps::DB_RESULT_RUNNING: return T("Выполняется…","Running…","Lauft…");
+        case gps::DB_RESULT_OK:
+            if(s.dbOp==gps::DB_ACTION_DELETE)
+                return T("База удалена: 0 камер","Database deleted: 0 cameras","Datenbank geloscht: 0 Kameras");
+            if(s.dbOp==gps::DB_ACTION_ADD)
+                snprintf(out,n,T("Файл добавлен: %u камер","File added: %u cameras","Datei hinzugefugt: %u Kameras"),s.count);
+            else
+                snprintf(out,n,T("База обновлена: %u камер","Database updated: %u cameras","Datenbank aktualisiert: %u Kameras"),s.count);
+            return out;
+        case gps::DB_RESULT_ALREADY:
+            return T("Файл уже добавлен — используйте «Обновить»","File already added — use Update","Datei schon vorhanden — Aktualisieren nutzen");
+        case gps::DB_RESULT_NOT_FOUND:
+            return T("На USB не найден cameras.txt","cameras.txt not found on USB","cameras.txt auf USB nicht gefunden");
+        case gps::DB_RESULT_INVALID:
+            return T("Ошибка файла камер — база не изменена","Camera file error — database unchanged","Kameradatei-Fehler — Datenbank unverandert");
+        case gps::DB_RESULT_RELOADED:
+            snprintf(out,n,T("USB-файл не найден — база перечитана: %u камер","No USB file — database reloaded: %u cameras","Keine USB-Datei — Datenbank neu gelesen: %u Kameras"),s.count);
+            return out;
+        case gps::DB_RESULT_BUSY:
+            return T("Выполняется другая операция","Another operation is running","Andere Operation lauft");
+        case gps::DB_RESULT_ERROR:
+            return T("Ошибка операции с файлом камер","Camera file operation failed","Kameradatei-Operation fehlgeschlagen");
+        default:
+            return T("Выберите действие с файлом камер","Choose a camera file action","Kameradatei-Aktion wahlen");
+    }
+}
 #endif
+static const char* soundVolumeText(unsigned value) {
+    static const char* const values[]={"50 %","75 %","100 %","25 %"};
+    return values[value<4?value:0];
+}
+static const char* soundOnOffText() {
+    return prefs::get(5)?T("вкл.","on","Ein"):T("выкл.","off","Aus");
+}
+static const char* soundStatusText(unsigned state) {
+    switch(state) {
+        case gps::SOUND_RUNNING:
+            return T("Звук: сигнал превышения","Sound: over-speed signal","Ton: Überschreitungssignal");
+        case gps::SOUND_OK: return T("Звук: выход подтверждён","Sound: output confirmed","Ton: Ausgang bestätigt");
+        case gps::SOUND_UNAVAILABLE: return T("Звук: выход не подтверждён","Sound: output not confirmed","Ton: Ausgang nicht bestätigt");
+        case gps::SOUND_FAILED: return T("Звук: ошибка воспроизведения","Sound: playback error","Ton: Wiedergabefehler");
+        default: return T("Звук: ожидание сигнала превышения","Sound: waiting for over-speed","Ton: wartet auf Überschreitung");
+    }
+}
+static void soundSummary(char *out,size_t n) {
+    if(!out || !n) return;
+    snprintf(out,n,prefs::temporary?T("В памяти: звук %s · %s","In RAM: sound %s · %s","Im RAM: Ton %s · %s"):
+                                      T("Сохранено: звук %s · %s","Saved: sound %s · %s","Gespeichert: Ton %s · %s"),
+             soundOnOffText(),soundVolumeText(prefs::get(6)));
+}
 static void options() {
-    for(unsigned i=0;i<7;++i) app->updateModel(400+i,TextID(500+10*i+prefs::get(i)));
-    line(204,prefs::temporary?"Только до перезапуска":"Нажмите для изменения");
-    line(205,"Приоритет после паузы навигации");
-    line(206,"Звуковые сигналы пока недоступны");
-    line(211,prefs::temporary?"Настройки в памяти":"Настройки локальные");
+    app->updateModel(400,TextID(500+prefs::get(0)));
+    app->updateModel(404,TextID(540+prefs::get(4)));
+    app->updateModel(405,TextID(550+prefs::get(5)));
+    line(204,prefs::temporary?T("Только до перезапуска","Until restart","Bis Neustart"):
+                              T("Нажмите для изменения","Press to change","Zum Ändern drücken"));
+#ifdef SC_LIVE
+    if(output.v[display::Mode]==display::ModeFree)
+        line(205,T("Только свободные поля: навигацию не трогать","Free fields only: keep navigation","Nur freie Felder: Navigation schonen"));
+    else if(output.v[display::Mode]==display::ModePriority)
+        line(205,T("Приоритет: занять нужные поля на время","Priority: take needed fields while active","Prioritat: benotigte Felder belegen"));
+    else
+        line(205,T("Адаптивно: только свободные поля 6WB","Adaptive: only free 6WB fields","Adaptiv: nur freie 6WB-Felder"));
+#else
+    line(205,T("Приоритет после паузы навигации","Priority after navigation pause","Priorität nach Navipause"));
+#endif
+#ifdef SC_LIVE
+    line(206,soundStatusText(gps::sample.soundState));
+#else
+    line(206,T("Звук: ожидание сигнала превышения","Sound: waiting for over-speed","Ton: wartet auf Überschreitung"));
+#endif
+    char sound[128];
+    soundSummary(sound,sizeof(sound));
+    line(222,sound);
+    line(211,prefs::temporary?T("Настройки в памяти","Settings in RAM","Einstellungen im RAM"):
+                              T("Настройки локальные","Settings saved locally","Einstellungen lokal"));
 }
 template<unsigned I> static bool change(void *,const Parcel&) {
     if (!running || !app) return false;
     prefs::cycle(I);
     options();
-    static const char *names[][4]={
-        {"Предупреждения вкл.","Предупреждения выкл."},
-        {"Дистанция 500 м","Дистанция 1000 м","Дистанция 300 м"},
-        {"Порог +1 км/ч","Порог +10 км/ч","Порог +20 км/ч"},
-        {"Все камеры","Стационарные","Средняя скорость"},
-        {"6WB выкл. ","6WB вкл. "},
-        {"Звук выкл. ","Звук вкл. "},
-        {"Громкость 50 %","Громкость 75 %","Громкость 100 %","Громкость 25 %"}
-    };
-    line(I<4?204:I==4?205:206,names[I][prefs::get(I)]);
+    syncControls();
+    if(I==0) line(204,prefs::get(0)?
+        T("Предупреждения выкл.","Warnings off","Warnungen aus"):
+        T("Предупреждения вкл.","Warnings on","Warnungen ein"));
+    return true;
+}
+template<unsigned I,unsigned V> static bool prefSet(void *,const Parcel&) {
+    if (!running || !app) return false;
+    prefs::set(I,V);
+    options();
+    syncControls();
+    return true;
+}
+template<unsigned B> static bool filterToggle(void *,const Parcel&) {
+    if (!running || !app) return false;
+    prefs::toggleFilter(B);
+    options();
+    syncControls();
     return true;
 }
 static void setup(PluginApp *self) {
+    const char *source=loc::detectSource();
+    scdiag::log("language=%s source=%s",loc::codeName(),source);
+    resetImages();
     prefs::load();
     typedef bool (*Handler)(void*,const Parcel&);
 #ifdef SC_LIVE
-    const Handler outputs[]={control<0>,control<1>,control<2>,control<3>,control<4>,control<5>,control<6>,control<7>,control<8>,control<9>,control<10>,control<11>,control<12>,control<13>,control<14>,control<15>,control<16>,control<17>,control<18>,control<19>,control<20>,control<21>,control<22>,control<23>,control<24>,control<25>,control<26>,control<27>,control<28>,control<29>,control<30>};
+    const Handler outputs[]={optionControl<1>,optionControl<2>,optionControl<3>,optionControl<4>,optionControl<5>,optionControl<6>,optionControl<7>,optionControl<8>,optionControl<9>,optionControl<10>,optionControl<17>,optionControl<18>};
+    const unsigned outputActions[]={801,802,803,804,805,806,807,808,809,810,840,842};
     for(unsigned i=0;i<sizeof(outputs)/sizeof(outputs[0]);i++) {
         ActionDelegate d={self,outputs[i]};
-        self->addHandler(800+i,d);
+        self->addHandler(outputActions[i],d);
     }
+    const Handler displaySets[]={displaySet<0,0>,displaySet<0,1>,displaySet<0,2>,
+        displaySet<11,0>,displaySet<11,1>,displaySet<11,2>,
+        displaySet<12,0>,displaySet<12,1>,displaySet<12,2>};
+    const unsigned displaySetActions[]={1412,1413,1414,1415,1416,1417,1418,1419,1420};
+    for(unsigned i=0;i<sizeof(displaySets)/sizeof(displaySets[0]);i++) {
+        ActionDelegate d={self,displaySets[i]};
+        self->addHandler(displaySetActions[i],d);
+    }
+    ActionDelegate stop={self,appStop};
+    self->addHandler(835,stop);
+    ActionDelegate start={self,appStart};
+    self->addHandler(836,start);
+    ActionDelegate dbAddHandler={self,dbAdd};
+    self->addHandler(837,dbAddHandler);
+    ActionDelegate dbUpdateHandler={self,dbUpdate};
+    self->addHandler(838,dbUpdateHandler);
+    ActionDelegate dbDeleteHandler={self,dbDelete};
+    self->addHandler(839,dbDeleteHandler);
 #endif
-    const Handler callbacks[]={change<0>,change<1>,change<2>,change<3>,change<4>,change<5>,change<6>};
-    for(unsigned i=0;i<7;++i) {
+    const Handler prefSets[]={prefSet<1,0>,prefSet<1,1>,prefSet<1,2>,
+        prefSet<2,0>,prefSet<2,1>,prefSet<2,2>,
+        filterToggle<0>,filterToggle<1>,filterToggle<2>,filterToggle<3>,filterToggle<4>,filterToggle<5>,
+        prefSet<6,0>,prefSet<6,1>,prefSet<6,2>,prefSet<6,3>};
+    const unsigned prefSetActions[]={1400,1401,1402,1403,1404,1405,
+        1406,1438,1439,1440,1441,1407,
+        1408,1409,1410,1411};
+    for(unsigned i=0;i<sizeof(prefSets)/sizeof(prefSets[0]);i++) {
+        ActionDelegate d={self,prefSets[i]};
+        self->addHandler(prefSetActions[i],d);
+    }
+    const Handler callbacks[]={change<0>,change<4>,change<5>};
+    const unsigned callbackActions[]={300,304,305};
+    for(unsigned i=0;i<sizeof(callbacks)/sizeof(callbacks[0]);++i) {
         ActionDelegate d={self,callbacks[i]};
-        self->addHandler(300+i,d);
+        self->addHandler(callbackActions[i],d);
     }
 }
 static void start() {
     options();
 #ifdef SC_LIVE
-    output.load(); syncDisplay(); line(215,"Тесты только на стоянке");
-    line(207,"База не подключена");
-    line(208,"Обнаружение камер отключено");
-    line(212,"SpeedCam 0.6.2");
-    line(213,"ID6 Light   /   GPS MOST");
-    line(209,"Лог   /dev/shmem/SpeedCam.log");
+    output.load(); syncDisplay(); syncControls();
+    line(207,T("База не подключена","Database not connected","Datenbank nicht verbunden"));
+    line(208,T("Обнаружение камер отключено","Camera detection disabled","Kameraerkennung aus"));
+    line(212,"SpeedCam 0.7.10");
+    line(213,T("ID6 Light   /   GPS MOST","ID6 Light   /   GPS MOST","ID6 Light   /   GPS MOST"));
+    line(209,T("Лог   /dev/shmem/SpeedCam.log","Log   /dev/shmem/SpeedCam.log","Log   /dev/shmem/SpeedCam.log"));
 #else
-    line(207,"Демонстрационная база");
-    line(208,"Камера 60 км/ч и участок 80 км/ч");
-    line(209,"Лог   /dev/shmem/SpeedCam.log");
+    line(207,T("Демонстрационная база","Demo database","Demo-Datenbank"));
+    line(208,T("Камера 60 км/ч и участок 80 км/ч","Camera 60 km/h and section 80 km/h","Kamera 60 km/h und Abschnitt 80 km/h"));
+    line(209,T("Лог   /dev/shmem/SpeedCam.log","Log   /dev/shmem/SpeedCam.log","Log   /dev/shmem/SpeedCam.log"));
     line(212,"SpeedCam 0.3.0");
-    line(213,"ID6 Light   /   Демонстрация");
+    line(213,T("ID6 Light   /   Демонстрация","ID6 Light   /   Demo","ID6 Light   /   Demo"));
 #endif
 }
 #ifdef SC_LIVE
-static const char* cidResultRu(int r) {
-    return r>0?"показан":r<0?"ошибка":"скрыт";
+static const char* cidResultText(int r) {
+    return r>0?T("показан","shown","angezeigt"):r<0?T("ошибка","error","Fehler"):T("скрыт","hidden","ausgeblendet");
 }
-static const char* cidReasonRu(unsigned r) {
+static const char* cidReasonText(unsigned r) {
     switch(r) {
-        case scdiag::CID_UNKNOWN_ORDER: return "неизвестный порядок";
-        case scdiag::CID_ID_OCCUPIED: return "ID занят";
-        case scdiag::CID_SURFACE_MISSING: return "нет поверхности";
-        case scdiag::CID_SCREEN: return "Screen недоступен";
-        case scdiag::CID_ORDER: return "ошибка порядка";
-        case scdiag::CID_POST: return "ошибка кадра";
-        case scdiag::CID_BLOCKED: return "блокировка HMI";
-        case scdiag::CID_HIDDEN: return "скрыто";
-        case scdiag::CID_SHOWN: return "показан";
+        case scdiag::CID_UNKNOWN_ORDER: return T("неизвестный порядок","unknown order","unbekannte Reihenfolge");
+        case scdiag::CID_ID_OCCUPIED: return T("ID занят","ID occupied","ID belegt");
+        case scdiag::CID_SURFACE_MISSING: return T("нет поверхности","surface missing","Fläche fehlt");
+        case scdiag::CID_SCREEN: return T("Screen недоступен","screen unavailable","Screen nicht verfügbar");
+        case scdiag::CID_ORDER: return T("ошибка порядка","order failed","Reihenfolge fehlgeschlagen");
+        case scdiag::CID_POST: return T("ошибка кадра","frame failed","Bild fehlgeschlagen");
+        case scdiag::CID_BLOCKED: return T("блокировка HMI","HMI blocked","HMI blockiert");
+        case scdiag::CID_HIDDEN: return T("скрыто","hidden","ausgeblendet");
+        case scdiag::CID_SHOWN: return T("показан","shown","angezeigt");
         default: return "-";
     }
 }
-static const char* clusterStateRu(unsigned s) {
+static const char* clusterStateText(unsigned s) {
     switch(s) {
         case 0: return "offline";
         case 1: return "ready";
@@ -115,22 +345,22 @@ static const char* clusterStateRu(unsigned s) {
         default: return "?";
     }
 }
-static const char* submitResultRu(unsigned r) {
+static const char* submitResultText(unsigned r) {
     switch(r) {
-        case 0: return "в очереди";
-        case 1: return "заменено";
-        case 2: return "объединено";
-        case 3: return "не готово";
-        case 4: return "отказ";
-        default: return "нет";
+        case 0: return T("в очереди","queued","in Warteschlange");
+        case 1: return T("заменено","replaced","ersetzt");
+        case 2: return T("объединено","merged","zusammengeführt");
+        case 3: return T("не готово","not ready","nicht bereit");
+        case 4: return T("отказ","refused","abgelehnt");
+        default: return T("нет","none","keine");
     }
 }
-static const char* rejectRu(unsigned r) {
+static const char* rejectText(unsigned r) {
     switch(r) {
         case scdiag::FALLBACK_HDOP: return "HDOP";
         case scdiag::FALLBACK_FIX: return "fixCode";
-        case scdiag::FALLBACK_EXT: return "нет полей";
-        default: return "нет";
+        case scdiag::FALLBACK_EXT: return T("нет полей","no fields","keine Felder");
+        default: return T("нет","none","keine");
     }
 }
 static void orderText(const gps::Sample &s,char *out,size_t n) {
@@ -146,87 +376,323 @@ static void orderText(const gps::Sample &s,char *out,size_t n) {
         out[used]=0;
     }
 }
+static void updateNearby(const gps::Sample &s) {
+    struct MarkerCache { bool shown; int x, y; };
+    static MarkerCache markers[radar::MaxTargets] = {};
+    static bool bgShown = false;
+    static bool selShown = false;
+    static int selX = 0, selY = 0;
+    static bool capShown = false;
+    static int capX = 0, capY = 0;
+    static bool badgeShown = false;
+    static int badgeX = 0, badgeY = 0;
+    const bool list = gps::alive && s.valid && !s.disabled && !s.dbError && s.count && s.nearbyCount > 0;
+    char foot[140];
+    if(!gps::alive) strcpy(foot,T("Служба SpeedCam недоступна","SpeedCam service unavailable","SpeedCam-Dienst nicht verfügbar"));
+    else if(!s.valid || s.disabled) {
+        const char* mode=s.mode==1?"3D":"fallback";
+        char sats[16]="--";
+        if(s.haveStatus) snprintf(sats,sizeof(sats),"%d",s.sats);
+        snprintf(foot,sizeof(foot),T("GPS %s · спутники %s","GPS %s · satellites %s","GPS %s · Satelliten %s"),mode,sats);
+    } else {
+        const char* mode=s.mode==1?"3D":"fallback";
+        char sats[16]="--";
+        if(s.haveStatus) snprintf(sats,sizeof(sats),"%d",s.sats);
+        snprintf(foot,sizeof(foot),T("GPS %s · спутники %s · база %u","GPS %s · satellites %s · database %u","GPS %s · Satelliten %s · Datenbank %u"),mode,sats,s.count);
+    }
+    const bool wantBg = list;
+    if (bgShown != wantBg) {
+        app->setProperty(radar::BackgroundComponent, 3, Parcel(wantBg));
+        bgShown = wantBg;
+    }
+    if(!list) {
+        for(unsigned i=0;i<radar::MaxTargets;i++) {
+            if(markers[i].shown) {
+                app->setProperty(radar::MarkerComponentFirst+i, 3, Parcel(false));
+                markers[i].shown=false;
+            }
+        }
+        if(selShown) { app->setProperty(radar::SelectionComponent, 3, Parcel(false)); selShown=false; }
+        if(capShown) { app->setProperty(radar::CaptionComponent, 3, Parcel(false)); capShown=false; }
+        if(badgeShown) { app->setProperty(radar::CaptionBadgeComponent, 3, Parcel(false)); badgeShown=false; }
+        line(radar::CaptionModel,"");
+        const char* title;
+        char hint[140];
+        if(gps::suspended) {
+            title=T("Приложение остановлено","Application stopped","App gestoppt");
+            strcpy(hint,T("Запустите его в разделе «Диагностика»","Start it in Diagnostics","In Diagnose starten"));
+        } else if(!gps::alive) {
+            title=T("Ожидание службы","Waiting for service","Warte auf Dienst");
+            strcpy(hint,T("Служба SpeedCam ещё не запущена","SpeedCam service is not running yet","SpeedCam-Dienst läuft noch nicht"));
+        } else if(!s.valid) {
+            title=T("Ожидание GPS","Waiting for GPS","Warte auf GPS");
+            strcpy(hint,T("Сигнал GPS ещё не получен","GPS signal not received yet","GPS-Signal noch nicht empfangen"));
+        } else if(s.disabled) {
+            title=T("Предупреждения выключены","Warnings disabled","Warnungen aus");
+            strcpy(hint,T("Обнаружение камер отключено","Camera detection disabled","Kameraerkennung aus"));
+        } else if(s.dbError || !s.count) {
+            title=T("Нет базы камер","No camera database","Keine Kamera-Datenbank");
+            strcpy(hint,T("Проверьте базу в разделе «База камер»","Check the database in Camera database","Datenbank im Abschnitt Kamera-Datenbank prüfen"));
+        } else {
+            title=T("Впереди камер нет","No cameras ahead","Keine Kameras voraus");
+            strcpy(hint,T("В радиусе действия целей нет","No targets in range","Keine Ziele im Bereich"));
+        }
+        line(216,title); line(217,hint); line(218,""); line(219,""); line(220,""); line(221,foot);
+        return;
+    }
+    const unsigned shownCount = s.nearbyCount < radar::MaxTargets ? s.nearbyCount : radar::MaxTargets;
+    for(unsigned i=0;i<radar::MaxTargets;i++) {
+        if(i<shownCount) {
+            const gps::Sample::Nearby &n=s.nearby[i];
+            radar::Point center;
+            if(!radar::project(n.distance,n.angle,center) ||
+               !radar::validTarget(n.type,n.distance,n.angle)) {
+                if(markers[i].shown) {
+                    app->setProperty(radar::MarkerComponentFirst+i, 3, Parcel(false));
+                    markers[i].shown=false;
+                }
+                continue;
+            }
+            const unsigned model=icons::ModelNearbyFirst+i;
+            setImage(model,icons::nearbyIcon(n.type,n.limit));
+            const radar::Point origin=radar::markerOrigin(center);
+            const unsigned component=radar::MarkerComponentFirst+i;
+            if(!markers[i].shown) {
+                app->setProperty(component,20,Parcel(origin.x));
+                app->setProperty(component,21,Parcel(origin.y));
+                markers[i].x=origin.x; markers[i].y=origin.y;
+                app->setProperty(component,3,Parcel(true));
+                markers[i].shown=true;
+            } else {
+                if(markers[i].x!=origin.x) { app->setProperty(component,20,Parcel(origin.x)); markers[i].x=origin.x; }
+                if(markers[i].y!=origin.y) { app->setProperty(component,21,Parcel(origin.y)); markers[i].y=origin.y; }
+            }
+        } else if(markers[i].shown) {
+            app->setProperty(radar::MarkerComponentFirst+i, 3, Parcel(false));
+            markers[i].shown=false;
+        }
+    }
+    char sub[96];
+    if(s.nearbyTotal>shownCount)
+        snprintf(sub,sizeof(sub),T("%u+%u целей · радиус 1000 м","%u+%u targets · radius 1000 m","%u+%u Ziele · Radius 1000 m"),
+                 shownCount,s.nearbyTotal-shownCount);
+    else
+        snprintf(sub,sizeof(sub),T("%u целей · радиус 1000 м","%u targets · radius 1000 m","%u Ziele · Radius 1000 m"),
+                 s.nearbyTotal?s.nearbyTotal:shownCount);
+    line(216,sub); line(217,""); line(218,""); line(219,""); line(220,""); line(221,foot);
+    // Only the primary (nearest/current) target gets a ring and distance label.
+    const gps::Sample::Nearby &primary=s.nearby[0];
+    radar::Point primaryCenter;
+    const bool primaryOk=radar::project(primary.distance,primary.angle,primaryCenter) &&
+                         radar::validTarget(primary.type,primary.distance,primary.angle);
+    if(primaryOk) {
+        const radar::Point sp=radar::selectionOrigin(primaryCenter);
+        if(!selShown) {
+            app->setProperty(radar::SelectionComponent,20,Parcel(sp.x));
+            app->setProperty(radar::SelectionComponent,21,Parcel(sp.y));
+            selX=sp.x; selY=sp.y;
+            app->setProperty(radar::SelectionComponent,3,Parcel(true));
+            selShown=true;
+        } else {
+            if(selX!=sp.x) { app->setProperty(radar::SelectionComponent,20,Parcel(sp.x)); selX=sp.x; }
+            if(selY!=sp.y) { app->setProperty(radar::SelectionComponent,21,Parcel(sp.y)); selY=sp.y; }
+        }
+        char cap[64];
+        if(primary.group>1) snprintf(cap,sizeof(cap),T("×%d · %d м","×%d · %d m","×%d · %d m"),primary.group,primary.distance);
+        else snprintf(cap,sizeof(cap),"%d м",primary.distance);
+        line(radar::CaptionModel,cap);
+        setImage(radar::CaptionBadgeModel,primary.group>1?
+                 icons::RadarCaptionGroup:icons::RadarCaptionSingle);
+        const radar::Point cp=radar::captionOrigin(primaryCenter);
+        if(!badgeShown) {
+            app->setProperty(radar::CaptionBadgeComponent,20,Parcel(cp.x));
+            app->setProperty(radar::CaptionBadgeComponent,21,Parcel(cp.y));
+            badgeX=cp.x; badgeY=cp.y;
+            app->setProperty(radar::CaptionBadgeComponent,3,Parcel(true));
+            badgeShown=true;
+        } else {
+            if(badgeX!=cp.x) { app->setProperty(radar::CaptionBadgeComponent,20,Parcel(cp.x)); badgeX=cp.x; }
+            if(badgeY!=cp.y) { app->setProperty(radar::CaptionBadgeComponent,21,Parcel(cp.y)); badgeY=cp.y; }
+        }
+        if(!capShown) {
+            app->setProperty(radar::CaptionComponent,20,Parcel(cp.x));
+            app->setProperty(radar::CaptionComponent,21,Parcel(cp.y));
+            capX=cp.x; capY=cp.y;
+            app->setProperty(radar::CaptionComponent,3,Parcel(true));
+            capShown=true;
+        } else {
+            if(capX!=cp.x) { app->setProperty(radar::CaptionComponent,20,Parcel(cp.x)); capX=cp.x; }
+            if(capY!=cp.y) { app->setProperty(radar::CaptionComponent,21,Parcel(cp.y)); capY=cp.y; }
+        }
+    } else {
+        if(selShown) { app->setProperty(radar::SelectionComponent,3,Parcel(false)); selShown=false; }
+        if(capShown) { app->setProperty(radar::CaptionComponent,3,Parcel(false)); capShown=false; }
+        if(badgeShown) { app->setProperty(radar::CaptionBadgeComponent,3,Parcel(false)); badgeShown=false; }
+        line(radar::CaptionModel,"");
+    }
+}
 #endif
 static void refresh(unsigned tick) {
 #ifndef SPEEDCAM_RENDER_TEST
 #ifdef SC_LIVE
+    syncControls();
     const gps::Sample &s=gps::sample;
     speedcam::CameraView v=speedcam::live();
+    static bool firstDisplay;
+    if(s.valid && !firstDisplay) {
+        firstDisplay=true;
+        scdiag::log("GPS display first seq=%u",s.sequence);
+    }
     char db[100],info[120];
-    snprintf(db,sizeof(db),"Камер в базе   %u",s.count);
+    snprintf(db,sizeof(db),T("Камер в базе   %u","Cameras in DB   %u","Kameras in DB   %u"),s.count);
     line(207,db);
-    snprintf(info,sizeof(info),"Дата   %.19s",s.date);
-    line(208,!gps::alive?"Ожидание службы":s.dbError?(s.count?"Ошибка обновления":"База недоступна"):info);
-    line(200,s.type?v.type:!s.valid || s.disabled || !s.count?v.type:"Впереди камер нет");
-    if(s.type) snprintf(info,sizeof(info),"%s км/ч   /   %s",v.main,v.range);
-    else strcpy(info,"");
-    line(201,info);
+    line(206,!gps::alive?T("Звук: служба недоступна","Sound: service unavailable","Ton: Dienst nicht verfügbar"):
+             soundStatusText(s.soundState));
+    snprintf(info,sizeof(info),T("Дата   %.19s · %s","Date   %.19s · %s","Datum   %.19s · %s"),
+             s.date,dbSourceText(s.dbSource));
+    if(!gps::alive) line(208,T("Ожидание службы","Waiting for service","Warte auf Dienst"));
+    else if(s.dbError) line(208,s.count?T("Ошибка обновления","Update error","Aktualisierungsfehler"):
+                                         T("База недоступна","Database unavailable","Datenbank nicht verfügbar"));
+    else if(s.dbSource==gps::DB_SOURCE_NONE)
+        line(208,s.dbOp==gps::DB_ACTION_DELETE && s.dbOpResult==gps::DB_RESULT_OK?
+             T("База удалена","Database deleted","Datenbank geloscht"):
+             T("Нет базы камер","No camera database","Keine Kamera-Datenbank"));
+    else line(208,info);
+    line(223,T("Файл: cameras.txt в корне USB или в папке SpeedCam",
+               "File: cameras.txt in USB root or SpeedCam folder",
+               "Datei: cameras.txt im USB-Stamm oder SpeedCam-Ordner"));
+    line(224,T("Обновить/Добавить: копирует файл с USB, проверяет парсером",
+               "Update/Add: copies the USB file and validates it",
+               "Aktualisieren/Hinzufugen: kopiert USB-Datei und pruft sie"));
+    line(225,T("При ошибке старая база сохраняется; Удалить очищает базу",
+               "Old DB is kept on error; Delete clears the database",
+               "Bei Fehler bleibt alte DB; Loschen leert die Datenbank"));
+    if(!gps::alive) dbPendingStamp=0;
+    else if(dbPendingStamp && s.dbOpStamp>=dbPendingStamp) dbPendingStamp=0;
+    char dbStat[160];
+    line(226,!gps::alive?T("Служба SpeedCam недоступна","SpeedCam service unavailable","SpeedCam-Dienst nicht verfugbar"):
+             (dbPendingStamp&&s.dbOpStamp<dbPendingStamp)?T("Выполняется…","Running…","Lauft…"):
+             dbStatusText(s,dbStat,sizeof(dbStat)));
+    updateNearby(s);
     char coords[96],speed[96];
     if(s.valid) snprintf(coords,sizeof(coords),"GPS   %.5f   %.5f",s.lat/1e7,s.lon/1e7);
     else strcpy(coords,v.type);
     char km[16]="--",direction[24]="--";
-    if(s.valid && s.kmh>=0) sprintf(km,"%d",s.kmh);
-    if(s.valid && s.course>=0) sprintf(direction,"%d°",s.course);
-    if(s.valid && s.course<0 && s.haveHeading) sprintf(direction,"%d° (компас)",s.compass);
-    snprintf(speed,sizeof(speed),"%s км/ч   /   Курс %s",km,direction);
-    line(215,s.blocked?"Для теста выберите P":s.test?"Выполняется тест":"Тесты только на стоянке");
-    line(202,s.test?"Тест SpeedCam":coords);
+    if(gps::alive && s.kmh>=0) sprintf(km,"%d",s.kmh);
+    // 0x203 is a separate compass stream and updates without waiting for the next 0x440 position.
+    if(s.haveHeading) sprintf(direction,"%d°",s.compass);
+    else if(s.valid && s.course>=0) sprintf(direction,"%d°",s.course);
+    snprintf(speed,sizeof(speed),T("%s км/ч   /   Курс %s","%s km/h   /   Course %s","%s km/h   /   Kurs %s"),km,direction);
+    line(202,coords);
     line(203,speed);
     char sats[16]="--",hdop[16]="--";
     if(gps::alive && s.haveStatus) sprintf(sats,"%d",s.sats);
     if(s.valid && s.hdop>0) sprintf(hdop,"%d,%d",s.hdop/10,s.hdop%10);
-    snprintf(speed,sizeof(speed),"MOST  %s   Спутники %s   HDOP %s",
+    snprintf(speed,sizeof(speed),T("MOST  %s   Спутники %s   HDOP %s","MOST  %s   Satellites %s   HDOP %s","MOST  %s   Satelliten %s   HDOP %s"),
              !s.valid?"--":s.mode==1?"3D":"fallback",sats,hdop);
     line(214,speed);
     char rawHd[16]="--", order[48]="", a1[120], a2[120], a3[120];
     if(s.rawHdop>0) snprintf(rawHd,sizeof(rawHd),"%d,%d",s.rawHdop/10,s.rawHdop%10);
     orderText(s,order,sizeof(order));
     unsigned age=s.stamp?(scdiag::now()-s.stamp)/1000:0;
-    unsigned page=(tick/4)%4;
+    unsigned page=(tick/20)%6;    // plugin tick is 200 ms in the live build: four seconds per page
     if(page==0) {
-        snprintf(a1,sizeof(a1),"Служба %s   MOST %s   лог %s",
-                 gps::alive?"OK":"нет",s.linkUp?"OK":"--",scusb::ready()?"USB":"RAM");
-        snprintf(a2,sizeof(a2),"GPS 440 %u / C00 %u / 203 %u / принято %u",
+        snprintf(a1,sizeof(a1),T("Служба %s · MOST %s · %s","Service %s · MOST %s · %s","Dienst %s · MOST %s · %s"),
+                 gps::alive?"OK":T("нет","no","nein"),s.linkUp?"OK":"--",scusb::ready()?"USB":"RAM");
+        snprintf(a2,sizeof(a2),T("440 %u · C00 %u · 203 %u · принято %u","440 %u · C00 %u · 203 %u · accepted %u","440 %u · C00 %u · 203 %u · akzeptiert %u"),
                  s.packets,s.statusPackets,s.headingPackets,s.accepted);
-        snprintf(a3,sizeof(a3),"режим %s   fix %d   HDOP %s   возраст %u с",
+        snprintf(a3,sizeof(a3),T("режим %s · fix %d · HDOP %s · %u с","mode %s · fix %d · HDOP %s · %u s","Modus %s · fix %d · HDOP %s · %u s"),
                  !s.valid?"--":s.mode==1?"3D":"fallback",s.fixCode,rawHd,age);
     } else if(page==1) {
-        snprintf(a1,sizeof(a1),"6WB %s   приоритет %s   mask %u",
-                 clusterStateRu(s.cwbState),s.cwbPriority?"вкл":"выкл",s.cwbMask);
-        snprintf(a2,sizeof(a2),"свободно %u / занято %u / неизв. %u / общие %u",
+        snprintf(a1,sizeof(a1),T("6WB %s · приоритет %s · mask %u","6WB %s · priority %s · mask %u","6WB %s · Priorität %s · mask %u"),
+                 clusterStateText(s.cwbState),s.cwbPriority?T("вкл","on","ein"):T("выкл","off","aus"),s.cwbMask);
+        snprintf(a2,sizeof(a2),T("free %u · busy %u · unknown %u · shared %u","free %u · busy %u · unknown %u · shared %u","frei %u · belegt %u · unbek. %u · geteilt %u"),
                  s.cwbFree,s.cwbOccupied,s.cwbUnknown,s.cwbShared);
-        snprintf(a3,sizeof(a3),"запрос %u   очередь %s   ответы %u / ошибки %u",
-                 s.cwbWanted,submitResultRu(s.cwbResult),s.cwbAnswers,s.cwbErrors);
+        snprintf(a3,sizeof(a3),T("запр. %u · очер. %s · отв. %u · ош. %u","request %u · queue %s · answers %u · errors %u","Anfrage %u · Warteschl. %s · Antwort. %u · Fehler %u"),
+                 s.cwbWanted,submitResultText(s.cwbResult),s.cwbAnswers,s.cwbErrors);
     } else if(page==2) {
-        snprintf(a1,sizeof(a1),"CID %s   %s",cidResultRu(s.cidResult),cidReasonRu(s.cidReason));
-        snprintf(a2,sizeof(a2),"порядок %s   блок %u",order[0]?order:"-",s.cidBlock);
-        snprintf(a3,sizeof(a3),"окно 1380 %s   контекст %u",
-                 s.cidResult>0?"видно":s.cidResult<0?"ошибка":"скрыто",s.cidBlockContext);
-    } else {
-        snprintf(a1,sizeof(a1),"GPS %s   fix %d   HDOP %s   спутники %s",
+        snprintf(a1,sizeof(a1),"CID %s · %s",cidResultText(s.cidResult),cidReasonText(s.cidReason));
+        snprintf(a2,sizeof(a2),T("порядок %s · блок %u","order %s · block %u","Reihenfolge %s · Block %u"),
+                 order[0]?order:"-",s.cidBlock);
+        snprintf(a3,sizeof(a3),T("окно 1380 %s · контекст %u","window 1380 %s · context %u","Fenster 1380 %s · Kontext %u"),
+                 s.cidResult>0?T("видно","visible","sichtbar"):
+                 s.cidResult<0?T("ошибка","error","Fehler"):T("скрыто","hidden","ausgeblendet"),
+                 s.cidBlockContext);
+    } else if(page==3) {
+        snprintf(a1,sizeof(a1),T("GPS %s · fix %d · HDOP %s · спутники %s","GPS %s · fix %d · HDOP %s · satellites %s","GPS %s · fix %d · HDOP %s · Satelliten %s"),
                  !s.valid?"--":s.mode==1?"3D":"fallback",s.fixCode,rawHd,sats);
-        snprintf(a2,sizeof(a2),"отказ %s   hdop %u / fix %u   возраст %u с",
-                 rejectRu(s.rejectReason),s.rejectHdop,s.rejectFix,age);
-        snprintf(a3,sizeof(a3),"MOST пакеты %u   C00 %u   принято %u",
+        snprintf(a2,sizeof(a2),T("отказ %s · hdop %u · fix %u · %u с","reject %s · hdop %u · fix %u · %u s","Ablehnung %s · hdop %u · fix %u · %u s"),
+                 rejectText(s.rejectReason),s.rejectHdop,s.rejectFix,age);
+        snprintf(a3,sizeof(a3),T("пакеты %u · C00 %u · принято %u","packets %u · C00 %u · accepted %u","Pakete %u · C00 %u · akzeptiert %u"),
                  s.packets,s.statusPackets,s.accepted);
+    } else if(page==4) {
+        const char* soundHead;
+        switch(s.soundState) {
+            case gps::SOUND_RUNNING:
+                soundHead=T("Звук: сигнал превышения","Sound: over-speed signal","Ton: Überschreitungssignal");
+                break;
+            case gps::SOUND_OK: soundHead=T("Звук: OK","Sound: OK","Ton: OK"); break;
+            case gps::SOUND_UNAVAILABLE: soundHead=T("Звук: нет выхода","Sound: no output","Ton: kein Ausgang"); break;
+            case gps::SOUND_FAILED: soundHead=T("Звук: ошибка","Sound: error","Ton: Fehler"); break;
+            default: soundHead=T("Звук: сигналов ещё не было","Sound: no events yet","Ton: noch keine Ereignisse");
+        }
+        snprintf(a1,sizeof(a1),"%s",soundHead);
+        if(s.soundState==gps::SOUND_OK || s.soundState==gps::SOUND_FAILED)
+            snprintf(a2,sizeof(a2),T("A2I: записей %u · %u мс · %u %%","A2I: writes %u · %u ms · %u %%","A2I: Schreibvorg. %u · %u ms · %u %%"),
+                     s.soundWrites,s.soundMs,s.soundVolume);
+        else if(s.soundState==gps::SOUND_RUNNING)
+            snprintf(a2,sizeof(a2),T("ожидание завершения · %u %%","waiting for result · %u %%","warte auf Ergebnis · %u %%"),
+                     s.soundVolume);
+        else
+            snprintf(a2,sizeof(a2),T("Причина: выход не подтверждён","Reason: output not confirmed","Grund: Ausgang nicht bestätigt"));
+        snprintf(a3,sizeof(a3),T("Настройка: звук %s · %s","Setting: sound %s · %s","Einstellung: Ton %s · %s"),
+                 soundOnOffText(),soundVolumeText(prefs::get(6)));
+    } else {
+        char chosen[8]="",skipped[8]="";
+        display::formatElementMask(s.cwbChosen,chosen,sizeof(chosen));
+        display::formatElementMask(s.cwbSkip,skipped,sizeof(skipped));
+        snprintf(a1,sizeof(a1),T("6WB поля S:%c T:%c D:%c I:%c B:%c F:%c",
+                                 "6WB fields S:%c T:%c D:%c I:%c B:%c F:%c",
+                                 "6WB Felder S:%c T:%c D:%c I:%c B:%c F:%c"),
+                 cwbFieldGlyph(s.cwbField[0]),cwbFieldGlyph(s.cwbField[1]),
+                 cwbFieldGlyph(s.cwbField[2]),cwbFieldGlyph(s.cwbField[3]),
+                 cwbFieldGlyph(s.cwbField[4]),cwbFieldGlyph(s.cwbField[5]));
+        const char* mode=s.cwbMode==display::ModeFree?T("свободные","free","frei"):
+                         s.cwbMode==display::ModePriority?T("приоритет","priority","Prioritat"):
+                         T("адаптивный","adaptive","adaptiv");
+        snprintf(a2,sizeof(a2),T("режим %s · выбрано %s · пропуск %s · причина %u",
+                                 "mode %s · chosen %s · skipped %s · reason %u",
+                                 "Modus %s · gewahlt %s · ubersprungen %s · Grund %u"),
+                 mode,chosen[0]?chosen:"-",skipped[0]?skipped:"-",s.cwbReason);
+        snprintf(a3,sizeof(a3),T("0x1A только тип; 0x1B/1C пара; 0x35 не текст",
+                                 "0x1A type only; 0x1B/1C pair; 0x35 not text",
+                                 "0x1A nur Typ; 0x1B/1C Paar; 0x35 kein Text"));
     }
-    line(209,a1);
+    char pageline[152];
+    snprintf(pageline,sizeof(pageline),"%u/6  %s",page+1,a1);
+    line(209,pageline);
     line(210,a2);
     line(211,a3);
+    if(gps::suspended) {
+        line(209,T("Приложение остановлено","Application stopped","App gestoppt"));
+        line(210,T("Нажмите «Запустить приложение»","Press «Start application»","„App starten“ drücken"));
+        line(211,T("Демон, оверлей, 6WB и звук остановлены","Service, overlay, 6WB and sound stopped","Dienst, Overlay, 6WB und Ton gestoppt"));
+    }
 #else
     speedcam::CameraView v=speedcam::demo(tick);
     char summary[160];
-    if (strstr(v.range," м")) snprintf(summary,sizeof(summary),"%s км/ч   /   %s",v.main,v.range);
+    if (strstr(v.range," м")) snprintf(summary,sizeof(summary),T("%s км/ч   /   %s","%s km/h   /   %s","%s km/h   /   %s"),v.main,v.range);
     else snprintf(summary,sizeof(summary),"%s   %s",v.main,v.range);
     line(200,v.type);
     line(201,summary);
-    line(202,tick%24<3?"Демо   /   Поиск GPS":"Демо   /   GPS");
+    line(202,tick%24<3?T("Демо   /   Поиск GPS","Demo   /   GPS search","Demo   /   GPS-Suche"):
+                       T("Демо   /   GPS","Demo   /   GPS","Demo   /   GPS"));
     char speed[80];
     unsigned phase=tick%24;
     unsigned kmh=phase<6 || phase>=21?48+phase%4:phase>=15?74+phase%4:phase<11?55+phase%4:66+phase%3;
-    snprintf(speed,sizeof(speed),"Скорость   %u км/ч",kmh);
-    line(203,phase<3?"Ожидание данных":speed);
-    snprintf(summary,sizeof(summary),"RHMI   /   %u с",tick);
+    snprintf(speed,sizeof(speed),T("Скорость   %u км/ч","Speed   %u km/h","Tempo   %u km/h"),kmh);
+    line(203,phase<3?T("Ожидание данных","Waiting for data","Warte auf Daten"):speed);
+    snprintf(summary,sizeof(summary),"RHMI   /   %u %s",tick,T("с","s","s"));
     line(210,summary);
 #endif
 #endif

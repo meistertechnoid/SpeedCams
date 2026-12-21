@@ -4,6 +4,7 @@
 // declarations and dispatcher layout from rhmiapp/nbt_aad_app.cpp. Tested with
 // the IDEmu F30 007_051_002 image. Hardware validation pending.
 #include "diagnostics.hpp"
+#include "gps.hpp"
 #ifdef SC_LIVE
 #include "display.hpp"
 #include "gps_client.hpp"
@@ -41,6 +42,8 @@ class Parcel {
 
 public:
   explicit Parcel(bool);
+  explicit Parcel(int);
+  explicit Parcel(unsigned);
   ~Parcel();
 };
 class TextID {
@@ -48,6 +51,12 @@ class TextID {
 
 public:
   explicit TextID(unsigned);
+};
+class ImageID {
+  unsigned id, type;
+
+public:
+  explicit ImageID(unsigned);
 };
 class Variant {
 public:
@@ -94,6 +103,8 @@ public:
   void setProperty(unsigned, unsigned, const Parcel &);
   void updateModel(unsigned, const DataTableBase &);
   void updateModel(unsigned, const TextID &);
+  void updateModel(unsigned, const ImageID &);
+  void updateModel(unsigned, bool);
   void cdsAddPropertyChangedEventHandler(BasicString<char>&, unsigned, const CdsDelegate&);
   PluginApp(IDispatcher &, BasicString<char>, unsigned, unsigned,
             RHMIInterfaceVersion, const Bundle &, const Bundle &);
@@ -126,11 +137,11 @@ static void safetyWriteLocked() {
   safetyState.blocked = safetyBlockedLocked();
   char line[160];
   safety::format(line, sizeof(line), safetyState);
-  FILE *f = fopen(safety::file, "w");
-  if (f) { fputs(line, f); fclose(f); }
+  safety::writeFile(safety::file, line);
 }
 static void safetyPublish() {
   pthread_mutex_lock(&safetyLock);
+  if(scdiag::now()-safetyState.stamp>safety::maxAgeMs) safetyState.gear=0;
   safetyWriteLocked();
   pthread_mutex_unlock(&safetyLock);
 }
@@ -152,6 +163,16 @@ static bool onGraphicalContext(void*, const BasicString<unsigned short>& value) 
   if (changed)
     scdiag::log("safety context=%d camera=%d critical=%d widget=%s title=%s", vc, camera ? 1 : 0,
                 critical ? 1 : 0, widget.c_str(), title.c_str());
+  return true;
+}
+static bool onGearChanged(void*, const BasicString<unsigned short>& value) {
+  const std::string text=cds::utf8(value.raw());
+  const int gear=cds::intField(text.c_str(),"gear",0);
+  pthread_mutex_lock(&safetyLock);
+  safetyState.gear=(gear>=1 && gear<=12)?gear:0;
+  safetyWriteLocked();
+  pthread_mutex_unlock(&safetyLock);
+  scdiag::log("CDS driving.gear=%d",gear);
   return true;
 }
 static bool onPdcChanged(void*, const BasicString<unsigned short>& value) {
@@ -194,6 +215,10 @@ static void subscribeSafety(PluginApp *self) {
   safetyState.ready = 1;
   safetyWriteLocked();
   pthread_mutex_unlock(&safetyLock);
+  BasicString<char> gear("driving.gear");
+  CdsDelegate dg = {self, &onGearChanged};
+  self->cdsAddPropertyChangedEventHandler(gear, 0, dg);
+  scdiag::log("CDS driving.gear subscribed");
   BasicString<char> ctx("hmi.graphicalContext");
   CdsDelegate dc = {self, &onGraphicalContext};
   self->cdsAddPropertyChangedEventHandler(ctx, 0, dc);
@@ -210,6 +235,11 @@ static void subscribeSafety(PluginApp *self) {
 }
 #endif
 static unsigned n;
+#ifdef SC_LIVE
+static const unsigned kTickMs=200;
+#else
+static const unsigned kTickMs=1000;
+#endif
 static void *vt[36];
 static void *taskvt[5];
 static void **task = taskvt + 2;
@@ -236,22 +266,32 @@ static void tick(void *) {
 #ifndef SPEEDCAM_CAMERA_DEMO
   app->updateModel(163, BasicString<char>(text));
 #endif
-  Map<unsigned, Variant> cells;
-  DataTableBase table(&cells, 1);
-  unsigned id = 100 + n % 60;
-  Variant &v = cells[0u];
-  delete v.value;
-  v.value = new Variant::Cell(id);
-  app->updateModel(181, table);
-#ifdef SPEEDCAM_IDEMU_TITLE
-  if (!nativeReady)
+  unsigned sec=n;
+#ifdef SC_LIVE
+  sec=(n+4)/5;
 #endif
-    app->updateModel(3, TextID(id));
+  bool legacy = true;
+#ifdef SC_LIVE
+  legacy = (n==1 || n%5==1);
+#endif
+  if (legacy) {
+    Map<unsigned, Variant> cells;
+    DataTableBase table(&cells, 1);
+    unsigned id = 100 + sec % 60;
+    Variant &v = cells[0u];
+    delete v.value;
+    v.value = new Variant::Cell(id);
+    app->updateModel(181, table);
+#ifdef SPEEDCAM_IDEMU_TITLE
+    if (!nativeReady)
+#endif
+      app->updateModel(3, TextID(id));
+  }
 
   if (n == 1)
     app->setProperty(180, 1, Parcel(true));
   if (!running || !app) return;
-  app->post(reinterpret_cast<Runnable *>(&task), 1000);
+  app->post(reinterpret_cast<Runnable *>(&task), kTickMs);
 }
 static bool init(PluginApp *self) {
 #ifdef SPEEDCAM_CAMERA_DEMO
@@ -285,7 +325,7 @@ static bool init(PluginApp *self) {
     ui::start();
 #endif
     n = 0;
-    self->post(reinterpret_cast<Runnable *>(&task), 1000);
+    self->post(reinterpret_cast<Runnable *>(&task), kTickMs);
   }
   return result;
 }

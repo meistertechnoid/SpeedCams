@@ -97,27 +97,4 @@ struct Settings {
         return set(i,(v[i]+1)%sizes[i]);
     }
 };
-static const char testPath[]="/dev/shmem/SpeedCam.test";
-enum { Joint=1, Stop, Sign, Text, Camera, Scale, Approach, Full, Take, Release, Normal, Warning, Near, Cross };
-struct Request {
-    unsigned stamp,kind;
-    bool send(unsigned k) {
-        stamp=scdiag::now();kind=k;
-        FILE *f=fopen(testPath,"wb");
-        if(!f) return false;
-        unsigned record[]={stamp,k,stamp^k^0x53430600u};
-        bool ok=fwrite(record,sizeof(record),1,f)==1;
-        return !fclose(f) && ok;
-    }
-    unsigned read(unsigned now) {
-        FILE *f=fopen(testPath,"r");
-        if(!f) return 0;
-        unsigned record[3]={};
-        bool ok=fread(record,sizeof(record),1,f)==1;
-        stamp=record[0];kind=record[1];
-        ok=ok && record[2]==(stamp^kind^0x53430600u);
-        fclose(f);
-        return ok && now-stamp<15000 && kind>=Joint && kind<=Cross && kind!=Stop && kind!=Release ? kind:0;
-    }
-};
 }
