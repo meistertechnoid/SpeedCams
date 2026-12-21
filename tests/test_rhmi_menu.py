@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Check SpeedCam XML, RHMI handlers and text IDs agree (host-only, no QNX)."""
+import importlib.util
 import re
 import sys
+import tempfile
+import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -26,21 +29,155 @@ def load_menu_texts():
 
 def handlers_from_source():
     src = (ROOT / 'rhmiapp/menu.hpp').read_text('utf8')
-    def ids(array_name, pattern):
+    def raw(array_name):
         m = re.search(r'%s\[\]\s*=\s*\{([^}]*)\}' % re.escape(array_name), src, re.S)
         if not m:
             raise AssertionError('menu.hpp: handler array %s missing' % array_name)
-        return [int(x) for x in re.findall(pattern, m.group(1))]
-    controls = ids('outputs', r'control<(\d+)>')
+        return m.group(1)
+    def ids(array_name, pattern):
+        return [int(x) for x in re.findall(pattern, raw(array_name))]
+    def nums(array_name):
+        return [int(x) for x in re.findall(r'\d+', raw(array_name))]
+    options = ids('outputs', r'optionControl<(\d+)>')
+    output_actions = nums('outputActions')
     changes = ids('callbacks', r'change<(\d+)>')
-    assert controls == list(range(len(controls))), controls
-    assert changes == list(range(len(changes))), changes
-    assert len(controls) == 31, len(controls)
-    assert len(changes) == 7, len(changes)
-    return set(800 + i for i in controls) | set(300 + i for i in changes)
+    callback_actions = nums('callbackActions')
+    pref_sets = [(int(a), int(b)) for a, b in re.findall(r'prefSet<(\d+),(\d+)>', raw('prefSets'))]
+    filters = re.findall(r'filterToggle<(\d+)>', raw('prefSets'))
+    pref_actions = nums('prefSetActions')
+    display_sets = [(int(a), int(b)) for a, b in re.findall(r'displaySet<(\d+),(\d+)>', raw('displaySets'))]
+    display_actions = nums('displaySetActions')
+    assert options == list(range(1, 11)) + [17, 18], options
+    assert output_actions == [801 + i for i in range(10)] + [840, 842], output_actions
+    assert changes == [0, 4, 5], changes
+    assert callback_actions == [300, 304, 305], callback_actions
+    assert pref_sets == [(1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2),
+                         (6, 0), (6, 1), (6, 2), (6, 3)], pref_sets
+    assert filters == ['0', '1', '2', '3', '4', '5'], filters
+    assert pref_actions == [1400, 1401, 1402, 1403, 1404, 1405,
+                            1406, 1438, 1439, 1440, 1441, 1407,
+                            1408, 1409, 1410, 1411], pref_actions
+    assert display_sets == ([(0, v) for v in range(3)] + [(11, v) for v in range(3)] +
+                            [(12, v) for v in range(3)]), display_sets
+    assert display_actions == list(range(1412, 1421)), display_actions
+    assert 'testControl' not in src and 'soundTest' not in src and 'display::Request' not in src
+    handlers = set(output_actions) | set(pref_actions) | set(display_actions) | set(callback_actions)
+    if 'appStop' in src:
+        assert 'addHandler(835,stop)' in src or 'addHandler(835, stop)' in src
+        handlers.add(835)
+    if 'appStart' in src:
+        assert 'addHandler(836,start)' in src or 'addHandler(836, start)' in src
+        handlers.add(836)
+    for action, name in ((837, 'dbAdd'), (838, 'dbUpdate'), (839, 'dbDelete')):
+        if name in src:
+            assert re.search(r'addHandler\(%d\s*,\s*\w+\)' % action, src), action
+            handlers.add(action)
+    return handlers
 
 
-def check_xml(name, texts, handlers, require_handlers):
+def load_build_module():
+    spec = importlib.util.spec_from_file_location('speedcam_build', ROOT / 'tools/build/build.py')
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    return build
+
+
+def check_localized_texts(build):
+    base = {}
+    for line in (ROOT / 'rhmiapp/menu030.txt').read_text('utf8').splitlines():
+        if '=' in line:
+            k, v = line.split('=', 1)
+            if k.strip().isdigit():
+                base[int(k)] = v
+    for name in ('menu030_en.txt', 'menu030_de.txt'):
+        path = ROOT / 'rhmiapp' / name
+        assert path.exists(), '%s missing' % name
+        text = path.read_text('utf8')
+        if name.endswith('_en.txt') or name.endswith('_de.txt'):
+            assert not re.search(r'[А-Яа-яЁё]', text), '%s contains Cyrillic text' % name
+        values = {}
+        for line in text.splitlines():
+            if '=' in line:
+                k, v = line.split('=', 1)
+                if k.strip().isdigit():
+                    values[int(k)] = v
+        assert set(values) == set(base), '%s text IDs differ: %s' % (name, sorted(set(values) ^ set(base)))
+        assert all(v.strip() for v in values.values()), '%s has empty text' % name
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / 'texts.zip'
+        build.write_texts_db(db, True)
+        with zipfile.ZipFile(db) as archive:
+            assert set(archive.namelist()) == {'ru.txt', 'de.txt', 'en-UK.txt', 'en-US.txt'}
+            ru = archive.read('ru.txt').decode('utf8')
+            en = archive.read('en-UK.txt').decode('utf8')
+            de = archive.read('de.txt').decode('utf8')
+            assert '60=Ближайшие камеры' in ru
+            assert '60=Nearest cameras' in en
+            assert '60=Nächste Kameras' in de
+            assert '1342=Остановить приложение' in ru
+            assert '1342=Stop application' in en
+            assert '1342=App stoppen' in de
+            assert '1343=Запустить приложение' in ru
+            assert '1343=Start application' in en
+            assert '1343=App starten' in de
+            assert '1344=Добавить файл камер' in ru
+            assert '1344=Add camera file' in en
+            assert '1344=Kamera-Datei hinzufugen' in de
+            assert '1345=Обновить файл камер' in ru
+            assert '1345=Update camera file' in en
+            assert '1345=Kamera-Datei aktualisieren' in de
+            assert '1346=Удалить файл камер' in ru
+            assert '1346=Delete camera file' in en
+            assert '1346=Kamera-Datei loschen' in de
+            assert '1350=Дистанция   Вкл.' in ru
+            assert '1350=Distance   On' in en
+            assert '1350=Entfernung   Ein' in de
+            assert '1351=Дистанция   Выкл.' in ru
+            assert '1351=Distance   Off' in en
+            assert '1351=Entfernung   Aus' in de
+            for removed in (1130, 1161, 1170, 1320, 1330, 1340, 1341, 1352):
+                assert ('%d=' % removed) not in ru
+                assert ('%d=' % removed) not in en
+                assert ('%d=' % removed) not in de
+            assert '531=Стационарные' in ru
+            assert '532=Средняя скорость' in ru
+            assert '533=Пост ДПС' in ru and '536=Мобильные / треноги' in ru
+            assert '531=Fixed cameras' in en
+            assert '532=Average speed' in en
+            assert '533=DPS post' in en and '536=Mobile / tripod' in en
+            assert '531=Feste Kameras' in de
+            assert '532=Durchschnitt' in de
+            assert '533=Polizeiposten' in de and '536=Mobil / Stativ' in de
+            assert '530=' not in ru and '530=' not in en and '530=' not in de
+            assert '1360=Прокрутка типа   Выкл.' in ru
+            assert '1361=Прокрутка типа   Вкл.' in ru
+            assert '1360=Type scroll   Off' in en
+            assert '1361=Type scroll   On' in en
+            assert '1360=Typ-Scrollen   Aus' in de
+            assert '1361=Typ-Scrollen   Ein' in de
+            assert '1002=Режим   Приоритет' in ru
+            assert '1002=Mode   Priority' in en
+
+
+def allowed_images(build):
+    assets = {int(p.stem) for p in build.icon_paths()}
+    assert 55001 in assets, 'entry icon 55001.png missing'
+    required = (set(range(55001, 55015)) | set(range(55020, 55025)) |
+                set(range(55030, 55038)) | {55040, 55041, 55042, 55043})
+    missing = required - assets
+    assert not missing, 'required dynamic icons missing from assets/icons: %s' % sorted(missing)
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / 'images.zip'
+        build.write_image_db(db)
+        with zipfile.ZipFile(db) as archive:
+            packed = {int(Path(n).stem) for n in archive.namelist() if n.endswith('.png')}
+    assert packed == assets, 'image DB and assets/icons differ: %s' % sorted(packed ^ assets)
+    missing_packed = required - packed
+    assert not missing_packed, 'required dynamic icons missing from image DB: %s' % sorted(missing_packed)
+    return assets
+
+
+def check_xml(name, texts, handlers, require_handlers, images):
     path = ROOT / 'rhmiapp' / name
     app = ET.parse(path).getroot().find('pluginApp')
     assert app is not None, name
@@ -80,7 +217,10 @@ def check_xml(name, texts, handlers, require_handlers):
         elif m.tag in ('raDataModel', 'raListModel'):
             assert m.get('modelType') == 'Richtext', '%s: model %d modelType %s' % (name, mid, m.get('modelType'))
         elif m.tag == 'imageIdModel':
-            assert m.get('imageId') == '55001', '%s: image model %d imageId %s' % (name, mid, m.get('imageId'))
+            image_id = int(m.get('imageId'))
+            assert image_id in images, '%s: image model %d asks for missing image %d' % (name, mid, image_id)
+        elif m.tag == 'raBoolModel':
+            pass
         else:
             raise AssertionError('%s: unexpected model %s' % (name, m.tag))
     for st_id, st in states.items():
@@ -91,10 +231,23 @@ def check_xml(name, texts, handlers, require_handlers):
                 a = actions.get(int(c.get('action', -1)))
                 assert a is not None, '%s: state %d button %s action %s missing' % (name, st_id, c.get('id'), c.get('action'))
                 assert m.tag == 'textIdModel', '%s: button %s model is not textIdModel' % (name, c.get('id'))
+            elif c.tag in ('radiobutton', 'checkbox'):
+                a = actions.get(int(c.get('action', -1)))
+                assert a is not None and a.tag == 'raAction', '%s: state %d %s %s action %s missing' % (
+                    name, st_id, c.tag, c.get('id'), c.get('action'))
+                assert m.tag == 'raBoolModel', '%s: %s %s model is not raBoolModel' % (name, c.tag, c.get('id'))
+                tm = models.get(int(c.get('textModel', -1)))
+                assert tm is not None and tm.tag == 'textIdModel', '%s: %s %s textModel %s missing' % (
+                    name, c.tag, c.get('id'), c.get('textModel'))
             elif c.tag == 'label':
                 assert m.tag in ('raDataModel', 'raListModel'), '%s: label %s model is not data' % (name, c.get('id'))
                 if c.get('action') is not None:
                     assert int(c.get('action')) in actions, '%s: label %s action missing' % (name, c.get('id'))
+            elif c.tag == 'image':
+                assert m.tag == 'imageIdModel', '%s: state %d image %s model is not an image' % (name, st_id, c.get('id'))
+                props = {int(p.get('id')): p.get('value') for p in c.findall('./properties/property')}
+                assert props.get(9, '0').isdigit() and int(props.get(9, '0')) > 0, '%s: image %s width missing' % (name, c.get('id'))
+                assert props.get(10, '0').isdigit() and int(props.get(10, '0')) > 0, '%s: image %s height missing' % (name, c.get('id'))
             else:
                 raise AssertionError('%s: unknown component %s' % (name, c.tag))
     # Reachability from the entry button.
@@ -124,18 +277,127 @@ def check_xml(name, texts, handlers, require_handlers):
 def main():
     texts = load_menu_texts()
     handlers = handlers_from_source()
-    check_xml('SpeedCam.xml', texts, handlers, False)
-    ids, states, actions, models = check_xml('SpeedCam030.xml', texts, handlers, True)
-    # Static option models 400..406 must reference existing option texts.
-    for i in range(7):
+    build = load_build_module()
+    check_localized_texts(build)
+    images = allowed_images(build)
+    check_xml('SpeedCam.xml', texts, handlers, False, images)
+    ids, states, actions, models = check_xml('SpeedCam030.xml', texts, handlers, True, images)
+    # Remaining toggle option models reference existing option texts.
+    for i in (0, 4, 5):
         m = models.get(400 + i)
         assert m is not None, 'missing option model 400+%d' % i
         base = 500 + 10 * i
         tid = int(m.get('textId'))
         assert tid in texts and base <= tid < base + 3, 'option model %d textId %d' % (400 + i, tid)
-    # All test/parameter text models 700..733 exist.
-    for mid in range(700, 734):
-        assert mid in models and models[mid].tag == 'textIdModel', 'missing test model %d' % mid
+    # Sound page shows settings, volume radio options and the saved-choice summary.
+    sound_models = {int(c.get('id')): int(c.get('model')) for c in states[15].find('components')}
+    assert sound_models.get(605) == 405, sound_models
+    assert 607 not in sound_models and 735 not in models and 834 not in actions, sound_models
+    assert sound_models.get(906) == 206 and sound_models.get(915) == 222, sound_models
+    assert sound_models.get(2008) == 3108 and sound_models.get(2011) == 3111, sound_models
+    assert models[222].tag == 'raDataModel', models[222].tag
+    menu_src = (ROOT / 'rhmiapp/menu.hpp').read_text('utf8')
+    assert 'soundStatusText' in menu_src and 'soundSummary' in menu_src and 'line(222,sound)' in menu_src
+    assert 'unsigned page=(tick/20)%6' in menu_src and '"%u/6  %s"' in menu_src
+    assert 'cwbFieldGlyph' in menu_src and '6WB поля' in menu_src
+    assert 'if(I==0) line(204' in menu_src and 'names[][4]' not in menu_src
+    assert 'startWarning' in (ROOT / 'daemon/main.cpp').read_text('utf8')
+    # Test pages, test controls and the manual sound test are not part of the app.
+    assert 51 not in states and 52 not in states
+    removed_actions = set(range(817, 831)) | {832, 833, 834, 841} | set(range(1421, 1438))
+    assert not (removed_actions & set(actions)), sorted(removed_actions & set(actions))
+    removed_models = (set(range(713, 717)) | set(range(717, 731)) |
+                      {732, 733, 734, 735, 742} | set(range(3081, 3098)) |
+                      set(range(3121, 3138)))
+    assert not (removed_models & set(models)), sorted(removed_models & set(models))
+    assert 731 in models and int(models[731].get('textId')) == 1310
+    # Diagnostics page has stop/start application actions.
+    diag_buttons = {int(c.get('action')): int(c.get('model')) for c in states[17].find('components')
+                    if c.tag == 'button'}
+    assert diag_buttons.get(835) == 736 and diag_buttons.get(836) == 737, diag_buttons
+    assert models[736].tag == 'textIdModel' and int(models[736].get('textId')) == 1342
+    assert models[737].tag == 'textIdModel' and int(models[737].get('textId')) == 1343
+    assert 'appStop' in menu_src and 'appStart' in menu_src
+    # Camera database page: add/update/delete actions, help texts and status.
+    db_buttons = {int(c.get('action')): int(c.get('model')) for c in states[16].find('components')
+                  if c.tag == 'button'}
+    assert db_buttons.get(837) == 738 and db_buttons.get(838) == 739 and db_buttons.get(839) == 740, db_buttons
+    for mid, tid in ((738, 1344), (739, 1345), (740, 1346)):
+        assert models[mid].tag == 'textIdModel' and int(models[mid].get('textId')) == tid
+    db_labels = {int(c.get('id')): int(c.get('model')) for c in states[16].find('components')
+                 if c.tag == 'label'}
+    assert db_labels.get(916) == 223 and db_labels.get(917) == 224
+    assert db_labels.get(918) == 225 and db_labels.get(919) == 226, db_labels
+    for mid in range(223, 227):
+        assert mid in models and models[mid].tag == 'raDataModel', 'missing DB data model %d' % mid
+    assert 'dbAdd' in menu_src and 'dbUpdate' in menu_src and 'dbDelete' in menu_src
+    assert 'dbStatusText' in menu_src and 'db_command.hpp' in menu_src
+    assert 'cameras.txt в корне USB или в папке SpeedCam' in menu_src
+    assert 'копирует файл с USB, проверяет парсером' in menu_src
+    assert 'При ошибке старая база сохраняется' in menu_src
+    # 6WB adaptive layout settings: mode + separate type/distance toggles.
+    sixwb_buttons = {int(c.get('action')): int(c.get('model')) for c in states[14].find('components')
+                     if c.tag == 'button'}
+    assert sixwb_buttons.get(840) == 741, sixwb_buttons
+    assert sixwb_buttons.get(842) == 743, sixwb_buttons
+    assert models[741].tag == 'textIdModel' and int(models[741].get('textId')) == 1350
+    assert models[743].tag == 'textIdModel' and int(models[743].get('textId')) == 1360
+    assert 742 not in models and 841 not in actions
+    assert 'optionControl' in menu_src and 'displaySet' in menu_src
+    assert 'DistanceOff' in menu_src and 'TypeScroll' in menu_src and 'cwbMode' in menu_src
+    # Radio/checkbox settings: distance/threshold/volume/filter and display choices.
+    radio_actions = {int(c.get('action')): int(c.get('model')) for st in states.values()
+                     for c in st.find('components') if c.tag == 'radiobutton'}
+    check_actions = {int(c.get('action')): int(c.get('model')) for st in states.values()
+                     for c in st.find('components') if c.tag == 'checkbox'}
+    assert check_actions == {1406: 3106, 1438: 3138, 1439: 3139,
+                             1440: 3140, 1441: 3141, 1407: 3107}, check_actions
+    expected_radio_actions = (set(range(1400, 1421)) | set(range(1438, 1442))) - set(check_actions)
+    assert set(radio_actions) == expected_radio_actions, sorted(radio_actions)
+    expected_bool_models = (set(range(3100, 3121)) | set(range(3138, 3142))) - set(check_actions.values())
+    assert set(radio_actions.values()) == expected_bool_models, sorted(radio_actions.values())
+    radio_texts = {int(c.get('textModel')) for st in states.values()
+                   for c in st.find('components') if c.tag in ('radiobutton', 'checkbox')}
+    expected_radio_texts = set(range(3060, 3081)) | set(range(3142, 3146))
+    assert radio_texts == expected_radio_texts, sorted(radio_texts)
+    for mid in sorted(expected_radio_texts):
+        assert models[mid].tag == 'textIdModel', 'missing radio text model %d' % mid
+    for mid in range(3100, 3121):
+        assert models[mid].tag == 'raBoolModel', 'missing bool model %d' % mid
+    for mid in range(3138, 3142):
+        assert models[mid].tag == 'raBoolModel', 'missing bool model %d' % mid
+    for mid in range(3121, 3138):
+        assert mid not in models, 'removed test bool model %d' % mid
+    for mid in range(3081, 3098):
+        assert mid not in models, 'removed test text model %d' % mid
+    # The filter has six checkboxes; all checked means all cameras.
+    assert 'prefSet' in menu_src and 'filterToggle' in menu_src and 'updateModel(unsigned, bool)' in (
+        ROOT / 'rhmiapp/SpeedCam.cpp').read_text('utf8')
+    # Active settings/page text models remain; removed test and orphan models are gone.
+    for mid in list(range(701, 711)) + [731] + list(range(736, 742)) + [743]:
+        assert mid in models and models[mid].tag == 'textIdModel', 'missing settings model %d' % mid
+    for mid in (6, 7, 8, 9, 215, 700, 711, 712):
+        assert mid not in models, 'orphan model %d remains' % mid
+    # The live menu pages must stay clean: no decorative status images over list rows.
+    for sid in (12, 16):
+        page_components = list(states[sid].find('components'))
+        assert not [c for c in page_components if c.tag == 'image'], (
+            'state %d must not draw status icons over the menu list' % sid)
+        assert {int(c.get('id')) for c in page_components}.isdisjoint({952, 953})
+    # Radar state: RHMI maps at most 60 components per hmiState. Keep the exact
+    # budget: 6 labels, background, 50 markers, selection ring, caption plaque,
+    # caption label.
+    radar_components = states[11].find('components')
+    assert len(list(radar_components)) == 60, len(list(radar_components))
+    comp_models = {int(c.get('id')): int(c.get('model')) for c in radar_components}
+    assert comp_models[1051] == 3051 and comp_models[1050] == 3050
+    assert comp_models[1000] == 3000 and comp_models[1049] == 3049
+    assert comp_models[951] == 3052 and comp_models[930] == 227
+    # The caption label and plaque use the HMI 49 px line box, not 24 px.
+    radar_by_id = {int(c.get('id')): c for c in radar_components}
+    for cid in (951, 930):
+        props = {int(p.get('id')): p.get('value') for p in radar_by_id[cid].findall('./properties/property')}
+        assert props[9] == '190' and props[10] == '49', (cid, props)
     print('test_rhmi_menu: XML, handlers and texts agree (%d actions, %d models, %d states)' %
           (len(actions), len(models), len(states)))
     return 0

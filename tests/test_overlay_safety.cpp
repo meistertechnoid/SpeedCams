@@ -27,13 +27,13 @@ int main() {
     assert(!safety::isCritical(20, "list", "Media"));
     assert(safety::blockedByContext(692, "GFXIDENTIFIER_INVALID", ""));
 
-    safety::State s;
+    safety::State s = {}; s.gear=3;
     s.stamp = 12345; s.blocked = 1; s.context = 692; s.camera = 1; s.pdc = 0; s.call = 1; s.critical = 0; s.ready = 1;
     char line[160];
     safety::format(line, sizeof(line), s);
     safety::State out;
     unsigned ver = 0;
-    assert(safety::parseLine(line, out, ver) && ver == 1);
+    assert(safety::parseLine(line, out, ver) && ver == 2 && out.gear==3);
     assert(out.stamp == 12345 && out.blocked == 1 && out.context == 692 && out.camera == 1 &&
            out.pdc == 0 && out.call == 1 && out.critical == 0 && out.ready == 1);
     assert(!safety::parseLine("SCSAFE2 1 0 0 0 0 0 0 1", out, ver));
@@ -42,12 +42,11 @@ int main() {
 
     char path[128];
     snprintf(path, sizeof(path), "safety-test-%ld.txt", (long)getpid());
-    FILE* f = fopen(path, "w");
-    assert(f);
-    fputs(line, f);
-    fclose(f);
+    assert(safety::writeFile(path, line));
     assert(safety::readFile(path, out, 12400));
     assert(!safety::readFile(path, out, 12345 + 5000));
+    assert(safety::writeFile(path, line));
+    assert(safety::readFile(path, out, 12400));
     remove(path);
     puts("test_overlay_safety OK");
     return 0;
