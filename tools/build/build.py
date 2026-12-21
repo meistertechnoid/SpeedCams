@@ -9,6 +9,17 @@ HERE = Path(__file__).resolve().parent
 RHMI = HERE.parents[1] / "rhmiapp"
 
 
+def icon_paths():
+    return sorted(p for p in (RHMI.parent / "assets/icons").glob("*.png") if p.stem.isdigit())
+
+
+def write_image_db(path, icon_paths_override=None):
+    icons = icon_paths_override if icon_paths_override is not None else icon_paths()
+    with ZipFile(path, "w", ZIP_DEFLATED) as images:
+        for icon in icons:
+            images.writestr(icon.name, icon.read_bytes())
+
+
 def menu_text_file(lang):
     if lang == "ru":
         return RHMI / "menu030.txt"
@@ -80,10 +91,7 @@ def build(out, *, emulator_title=False, camera_demo=False, render_test=False, la
         tree.write(out / "SpeedCam.xml", encoding='utf-8')
         shutil.copyfile(layout, out / 'SpeedCam.pba')
     shutil.copyfile(RHMI / "SpeedCam.manifest", out / "SpeedCam.manifest")
-    with ZipFile(
-        out / "SpeedCam_ALL_Images.zip", "w", ZIP_DEFLATED
-    ) as images:
-        images.writestr("55001.png", (RHMI.parent / "assets/icons/55001.png").read_bytes())
+    write_image_db(out / "SpeedCam_ALL_Images.zip")
     write_texts_db(out / "SpeedCam_ALL_Texts.zip", camera_demo)
 
 
