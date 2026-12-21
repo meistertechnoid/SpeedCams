@@ -4,6 +4,7 @@
 #pragma once
 #include "cluster/6wb/6wb_camera_sign.hpp"
 #include "cluster/6wb/6wb_camera_picture.hpp"
+#include "cluster/6wb/6wb_camera_text.hpp"
 #include "radarbase_cluster_icons.hpp"
 #include "../rhmiapp/display.hpp"
 #include <stdlib.h>
@@ -90,6 +91,7 @@ struct TextField {
 struct Panel {
     int sign,icon,bars,count,shape;
     TextField typeText,distanceText,unitText;
+    wb::CameraTypeText typeWindow;
     Panel():sign(0),icon(0),bars(0),count(-1),shape(0){}
     bool hasText() const {return !typeText.text.empty() || !distanceText.text.empty() || !unitText.text.empty();}
     bool active() const { return sign || icon || bars || hasText(); }
@@ -115,14 +117,14 @@ struct Panel {
     // another sender or we no longer own it). Never erases foreign data.
     void relinquish(unsigned fields) {
         if(fields&ElemSign) sign=0;
-        if(fields&ElemType) {typeText.reset();}
+        if(fields&ElemType) {typeText.reset();typeWindow.reset();}
         if(fields&ElemDistance) {distanceText.reset();unitText.reset();}
         if(fields&ElemIcon) {icon=0;shape=0;}
         if(fields&ElemScale) {bars=0;count=-1;}
     }
     void invalidate(unsigned fields) {
         if(fields&ElemSign) sign=0;
-        if(fields&ElemType) {typeText.reset();}
+        if(fields&ElemType) {typeText.reset();typeWindow.reset();}
         if(fields&ElemIcon) {icon=0;shape=0;}
         if(fields&ElemScale) {bars=0;count=-1;}
         if(fields&(ElemDistance|32)) {distanceText.reset();unitText.reset();}
@@ -141,8 +143,13 @@ struct Panel {
             }
             sign=limit;
         }
+        // 0x1A carries only the full camera type name; optionally scrolled in
+        // the native text field. The distance pair is 0x1B+0x1C; 0x35 is never
+        // written as text and stays untouched/cleared only by an explicit
+        // unconfirmed-reserve test.
         const char *fullType = (mask&ElemType)?nbt::cameras::kindRu(a.type):"";
-        typeText.apply(b,0x1a,fullType);
+        const std::string shownType = typeWindow.view(fullType, typeScroll && (mask&ElemType), nowSeconds);
+        typeText.apply(b,0x1a,shownType.c_str());
         char distance[24]="";
         if(mask&ElemDistance) snprintf(distance,sizeof(distance),"%d",a.metres);
         distanceText.apply(b,0x1b,distance);

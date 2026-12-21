@@ -20,6 +20,7 @@ public:
           last_(0), start_(0), scroll_(false) {}
 
     void reset() { text_.clear(); }
+    bool needsScroll() const { return last_ > 0; }
     void setWidth(size_t width) {
         if (width_ == width) return;
         width_ = width;
@@ -86,7 +87,7 @@ private:
     }
 
     size_t width_;
-    const double pause_, interval_;
+    double pause_, interval_;
     Advance advance_;
     std::string text_;
     std::vector<Position> positions_;
