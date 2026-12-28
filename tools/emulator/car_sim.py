@@ -109,12 +109,13 @@ class CarSim:
             (0x05, 0, 0x621), (0x05, 0, 0x626), (0x05, 0, 0x228), (0x05, 0, 0xCB5))
 
     def __init__(self, rt, gps=None, gear=4, condition=1, parking_brake=1, interval=0.5,
-                 force_unsubscribed=True, target_device=None):
+                 force_unsubscribed=True, target_device=None, primary_valid=None):
         self.rt = rt
         self.gps = gps if gps is not None else getattr(rt, 'gps', None)
         self.gear = gear
         self.condition = condition
         self.parking_brake = parking_brake
+        self.primary_valid = primary_valid
         self.interval = interval
         self.force_unsubscribed = force_unsubscribed
         self.target_device = target_device
@@ -195,11 +196,12 @@ class CarSim:
         hdop_raw = max(1, min(25, int(round(hdop * 10))))
         now = time.gmtime()
         tod = (now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec) % 4096
-        receiver = 1 if fix and sats > 0 else 3
+        primary_fix = fix if self.primary_valid is None else bool(self.primary_valid)
+        receiver = 1 if primary_fix and sats > 0 else 3
         return {
-            (0x52, 0, 0x440): encode_440(lat, lon, speed_kmh, heading, 4 if fix else 0,
+            (0x52, 0, 0x440): encode_440(lat, lon, speed_kmh, heading, 4 if primary_fix else 0,
                                          hdop_raw, hdop_raw, 0.0, now),
-            (0xCD, 1, 0xC00): encode_c00(receiver, sats, hdop_raw, 2,
+            (0xCD, 1, 0xC00): encode_c00(receiver, sats if primary_fix else 0, hdop_raw, 2,
                                          int(round(speed_kmh * 10)), 25, 25, tod),
             (0xCD, 1, 0x203): encode_203(heading, 0x01AA, int(round(speed_kmh * 10))),
             (0x05, 0, 0x621): encode_621(speed_kmh),

@@ -5,6 +5,7 @@
 #include "cameras/camera_tracker.hpp"
 #include "../rhmiapp/preferences.hpp"
 #include "car/gps.hpp"
+#include "nav_fallback.hpp"
 #include "outputs.hpp"
 #include "sound_test.hpp"
 #include "sound_events.hpp"
@@ -18,6 +19,10 @@ using namespace nbt;
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static gps::Sample current;
 static display::Drive driving;
+static nav::FallbackGate navGate;
+static const char* gpsModeName(int mode) {
+    return mode==1?"3D":mode==2?"fallback":mode==3?"nav":"none";
+}
 static volatile sig_atomic_t stopping;
 static void terminateDaemon(int) {stopping=1;}
 // Only the MOST thread writes these two fields. CarGps calls primary before camera.
@@ -32,6 +37,36 @@ static bool noFixPayload(const most::View& m) {
 static void observe(const most::View& m,most::MsgClass c,void*) {
     // The car sends status functions such as CD/01 C00 in the noinfo class (varTag 1), as well as normal frames.
     if((c!=most::kNormal && c!=most::kNoInfo) || m.op!=most::kOpStatus) return;
+    const unsigned navSource=nav::sourceFor(m.fblock,m.inst,m.fkt);
+    if(navSource) {
+        int32_t lat=0,lon=0;
+        const bool decoded=nav::decodeSource(navSource,m.data,m.len,lat,lon);
+        static bool navRxLogged[3]={false,false,false};
+        static bool navGoodLogged[3]={false,false,false};
+        static bool navBadLogged[3]={false,false,false};
+        const unsigned idx=navSource-1u;
+        bool logRx=false,logGood=false,logBad=false;
+        pthread_mutex_lock(&lock);
+        ++current.navPackets;
+        const unsigned bit=1u<<idx;
+        current.navSeen|=bit;
+        if(decoded) {
+            current.navDecoded|=bit;
+            navGate.feed(navSource,lat,lon,m.rxMs);
+            if(!navGoodLogged[idx]) { navGoodLogged[idx]=true; logGood=true; }
+        } else {
+            ++current.navBad;
+            if(!navBadLogged[idx]) { navBadLogged[idx]=true; logBad=true; }
+        }
+        if(!navRxLogged[idx]) { navRxLogged[idx]=true; logRx=true; }
+        pthread_mutex_unlock(&lock);
+        if(logRx) scdiag::log("GPS nav rx src=%s fb=%02X/%02X fkt=%03X len=%u decode=%d",
+                              nav::sourceName(navSource),unsigned(m.fblock),unsigned(m.inst),
+                              unsigned(m.fkt),unsigned(m.len),decoded?1:0);
+        if(logGood) scdiag::log("GPS nav decode src=%s ok=1",nav::sourceName(navSource));
+        if(logBad) scdiag::log("GPS nav decode src=%s ok=0 len=%u",nav::sourceName(navSource),unsigned(m.len));
+        return;
+    }
     if(m.fblock==5 && m.inst==0 && m.len>0) {
         pthread_mutex_lock(&lock);
         driving.onStatus(m.fkt,m.data,m.len,m.rxMs);
@@ -121,6 +156,7 @@ static void onCompass(int32_t bearing,void*) {
 static void onCameraLocation(const LocationFix& f,void*) {
     pthread_mutex_lock(&lock);
     gps::Sample &s=current;
+    navGate.notePrimary(f.rx_ms,f.lat_e7,f.lon_e7);
     s.stamp=f.rx_ms;
     s.valid=1;
     s.lat=f.lat_e7;
@@ -185,11 +221,14 @@ int main(int argc,char **argv) {
     DbWorker dbWorker;
     dbWorker.configure(dbPaths);
     if(!dbWorker.start()) scdiag::log("DB worker thread failed");
-    unsigned dbSource=gps::DB_SOURCE_NONE,dbOp=gps::DB_ACTION_NONE,dbOpStamp=0,dbOpResult=gps::DB_RESULT_NONE;
+    unsigned dbSource=gps::DB_SOURCE_NONE;
+    DbOperationState dbState;
     unsigned lastDbCmdStamp=0;
     bool forceDbReload=true;
+    unsigned lastUsbCheck=0,dbUsbFound=0,dbUsbSize=0;
+    char dbUsbDate[40]="-";
     int owner=argc==2?atoi(argv[1]):0;
-    scdiag::log("daemon 0.7.10 build=%s ipc=0x%08X owner=%d uid=%d",gps::buildId,gps::version,owner,int(getuid()));
+    scdiag::log("daemon 0.7.15 build=%s ipc=0x%08X owner=%d uid=%d",gps::buildId,gps::version,owner,int(getuid()));
     if(owner<=1 || !name_attach(NULL,"nbt-speedcamsd",0)) {
         scdiag::log("daemon attach failed err=%d",errno);return 1;
     }
@@ -206,13 +245,13 @@ int main(int argc,char **argv) {
         scdiag::log("MOST routes failed"); return 2;
     }
 #ifndef SC_ROUTE_TEST
-    bool attached=outputs.cluster.attach(client);
+    bool attached=outputs.attach(client);
     if(!client.start("SPEEDCAM_MOST")) {
         scdiag::log("MOST unavailable");
         return 2;
     }
     scdiag::log("MOST started");
-    if(attached) outputs.cluster.start(); else scdiag::log("6WB attach failed");
+    if(attached) outputs.start(); else scdiag::log("HUD attach failed");
 #endif
     int previous=-1;
     int lastMode=-1;
@@ -232,11 +271,44 @@ int main(int argc,char **argv) {
             scdiag::log("MOST link=%s",most::linkStateName(state));
         }
 #endif
+        const unsigned fallbackNow=scdiag::now();
         pthread_mutex_lock(&lock);
-        gps::Sample s=current;
         display::Drive drive=driving;
+        const bool speedKnown=drive.raw>=0 && fallbackNow-drive.stamp<2500;
+        const bool navMoving=speedKnown && drive.kmhFromRaw()>=5;
+        const nav::FallbackGate::Decision fb=navGate.evaluate(fallbackNow,navMoving);
+        current.navValid=navGate.freshMask(fallbackNow);
+        current.navUsed=fb.use?fb.source:0;
+        current.navReject=fb.reject;
+        if(fb.use && fb.newSample) {
+            current.stamp=fb.rx_ms;
+            current.lat=fb.lat_e7;
+            current.lon=fb.lon_e7;
+            current.kmh=-1;
+            current.course=-1;
+            current.hdop=0;
+            current.valid=1;
+            current.mode=3;
+            current.rejectReason=0;current.rejectHdop=0;current.rejectFix=0;
+            ++current.accepted;
+            ++current.navAccepted;
+        }
+        gps::Sample s=current;
 
         pthread_mutex_unlock(&lock);
+        static bool navWasActive=false;
+        static unsigned navLastSource=0;
+        static unsigned navConflictPairs=0;
+        if(fb.reject==nav::RejectConflict) {
+            if(fb.conflict_pairs!=navConflictPairs)
+                scdiag::log("GPS nav conflict cand=%u pairs=0x%X",fb.candidates,fb.conflict_pairs);
+            navConflictPairs=fb.conflict_pairs;
+        } else navConflictPairs=0;
+        if(fb.use && fb.newSample && (!navWasActive || navLastSource!=fb.source))
+            scdiag::log("GPS nav fallback src=%s",nav::sourceName(fb.source));
+        if(!fb.use && navWasActive)
+            scdiag::log("GPS nav fallback off reason=%s",nav::rejectName(fb.reject));
+        if(fb.use) { navWasActive=true; navLastSource=fb.source; } else navWasActive=false;
 #ifndef SC_ROUTE_TEST
         s.linkUp=state==most::kUp;
 #endif
@@ -246,7 +318,9 @@ int main(int argc,char **argv) {
         // The wheel-speed function 0x621 is fresher than the ~2 s behind GPS speed in 0x440.
         const bool fresh621=drive.raw>=0 && s.heartbeat-drive.stamp<2500;
         // Preserve the GPS source for the established camera threshold calculation.
-        const int gpsKmh=s.kmh;
+        // The processed navigation fallback carries no verified speed, so use
+        // the fresh confirmed wheel-speed function only in that fallback mode.
+        const int gpsKmh=(s.mode==3&&fresh621)?drive.kmhFromRaw():s.kmh;
         s.speedStamp=fresh621?drive.stamp:s.stamp;
         if(fresh621) s.kmh=drive.kmhFromRaw();
         safety::State shared={};
@@ -261,23 +335,24 @@ int main(int argc,char **argv) {
         if(!fresh621 && !s.valid) s.kmh=-1;    // no source: show a dash rather than an old value
         const int mode=s.valid?s.mode:0;
         if(i<5 || loopMs-lastGpsLog>=10000 || mode!=lastMode) {
-            scdiag::log("GPS rx=%u accepted=%u C00=%u 203=%u mode=%s receiver=%d sats=%d fixCode=%d hdop=%d compass=%d age_ms=%u badData=%u",
-                s.packets,s.accepted,s.statusPackets,s.headingPackets,mode==1?"3D":mode==2?"fallback":"none",
+            scdiag::log("GPS rx=%u accepted=%u C00=%u 203=%u mode=%s receiver=%d sats=%d fixCode=%d hdop=%d compass=%d age_ms=%u badData=%u nav=%u/%u/%u used=%u navAcc=%u navRej=%s",
+                s.packets,s.accepted,s.statusPackets,s.headingPackets,gpsModeName(mode),
                 s.haveStatus?s.receiver:-1,s.haveStatus?s.sats:-1,s.fixCode,s.rawHdop,s.haveHeading?s.compass:-1,
-                s.accepted?s.heartbeat-s.stamp:0,s.badData);
+                s.accepted?s.heartbeat-s.stamp:0,s.badData,
+                s.navSeen,s.navDecoded,s.navValid,s.navUsed,s.navAccepted,nav::rejectName(s.navReject));
             lastGpsLog=loopMs;
             lastMode=mode;
         }
         if(s.accepted && !firstAccepted) {
             firstAccepted=true;
             scdiag::log("GPS first accepted mode=%s fixCode=%d hdop=%d sats=%d age_ms=%u",
-                        mode==1?"3D":mode==2?"fallback":"none",s.fixCode,s.rawHdop,
+                        gpsModeName(mode),s.fixCode,s.rawHdop,
                         s.haveStatus?s.sats:-1,s.heartbeat-s.stamp);
         }
         if(s.valid!=previous) {
             previous=s.valid;
             scdiag::log("GPS fix=%d mode=%s receiver=%d sats=%d fixCode=%d hdop=%d C00=%u",
-                        previous,mode==1?"3D":mode==2?"fallback":"none",
+                        previous,gpsModeName(mode),
                         s.haveStatus?s.receiver:-1,s.haveStatus?s.sats:-1,s.fixCode,s.rawHdop,s.statusPackets);
         }
         dbcmd::Request dbReq={};
@@ -285,23 +360,43 @@ int main(int argc,char **argv) {
             dbcmd::removeRequest(dbcmd::path);
             if(dbReq.stamp!=lastDbCmdStamp) {
                 lastDbCmdStamp=dbReq.stamp;
-                if(dbWorker.submit(dbReq.action,dbReq.stamp)) {
-                    dbOp=dbReq.action;dbOpStamp=dbReq.stamp;dbOpResult=gps::DB_RESULT_RUNNING;
-                    scdiag::log("DB op=%u start stamp=%u",dbOp,dbOpStamp);
+                if(dbWorker.submit(dbReq.action,dbReq.stamp) && dbState.start(dbReq.action,dbReq.stamp)) {
+                    scdiag::log("DB op=%u start stamp=%u",dbState.action,dbState.stamp);
                 } else {
-                    dbOp=dbReq.action;dbOpStamp=dbReq.stamp;dbOpResult=gps::DB_RESULT_BUSY;
-                    scdiag::log("DB op=%u busy stamp=%u",dbOp,dbOpStamp);
+                    // A rejected busy request must not overwrite the active operation.
+                    scdiag::log("DB op=%u busy stamp=%u active=%u",dbReq.action,dbReq.stamp,dbState.stamp);
                 }
             }
         }
+        if(dbState.running()) {
+            DbProgress progress;
+            dbWorker.snapshot(progress);
+            if(progress.stage) dbState.stage=progress.stage;
+            dbState.progress=progress.percent;
+        }
         unsigned doneAction=0,doneStamp=0,doneResult=0;
         if(dbWorker.takeResult(doneAction,doneStamp,doneResult)) {
-            if(doneStamp>=dbOpStamp) {
-                dbOp=doneAction;dbOpStamp=doneStamp;dbOpResult=doneResult;
-                forceDbReload=true;
-                scdiag::log("DB op=%u result=%u stamp=%u",dbOp,dbOpResult,dbOpStamp);
+            if(dbState.finish(doneAction,doneStamp,doneResult)) {
+                if(doneResult==gps::DB_RESULT_OK || doneResult==gps::DB_RESULT_RELOADED)
+                    forceDbReload=true;
+                scdiag::log("DB op=%u result=%u stamp=%u",dbState.action,dbState.result,dbState.stamp);
             } else {
-                scdiag::log("DB op=%u stale result=%u stamp=%u current=%u",doneAction,doneResult,doneStamp,dbOpStamp);
+                scdiag::log("DB op=%u stale result=%u stamp=%u current=%u",
+                            doneAction,doneResult,doneStamp,dbState.stamp);
+            }
+        }
+        if(i==0 || loopMs-lastUsbCheck>=5000) {
+            lastUsbCheck=loopMs;
+            UsbDatabaseInfo usb;
+            if(probeUsbDatabase(dbPaths,usb)) {
+                dbUsbFound=1;
+                dbUsbSize=usb.size;
+                strncpy(dbUsbDate,usb.date,sizeof(dbUsbDate)-1);
+                dbUsbDate[sizeof(dbUsbDate)-1]=0;
+            } else {
+                dbUsbFound=0;
+                dbUsbSize=0;
+                strcpy(dbUsbDate,"-");
             }
         }
         if(forceDbReload || i==0 || loopMs-lastDbCheck>=5000) {
@@ -324,9 +419,9 @@ int main(int argc,char **argv) {
                 ?(strcmp(db.path(),dbPaths.user.c_str())==0?gps::DB_SOURCE_USER:gps::DB_SOURCE_BUILTIN)
                 :gps::DB_SOURCE_NONE;
             if(changed || source!=int(dbSource) || db.error()!=lastError || force) {
-                scdiag::log("DB count=%u error=%d source=%u ms=%u path=%s",
-                            unsigned(db.records().size()),db.error(),unsigned(source),
-                            scdiag::now()-start,db.path()[0]?db.path():"-");
+                scdiag::log("DB count=%u error=%d source=%u mask=0x%X ms=%u date=%s path=%s",
+                            unsigned(db.records().size()),db.error(),unsigned(source),db.typeMask(),
+                            scdiag::now()-start,db.date(),db.path()[0]?db.path():"-");
             }
             dbSource=(unsigned)source;
             lastError=db.error();
@@ -401,7 +496,12 @@ int main(int argc,char **argv) {
         s.soundState=soundState;s.soundStamp=soundStamp;
         s.soundWrites=soundWrites;s.soundMs=soundMs;
         s.soundEvent=soundEvent;s.soundVolume=soundVolume;
-        s.dbSource=dbSource;s.dbOp=dbOp;s.dbOpStamp=dbOpStamp;s.dbOpResult=dbOpResult;
+        s.dbSource=dbSource;
+        s.dbOp=dbState.action;s.dbOpStamp=dbState.stamp;s.dbOpResult=dbState.result;
+        s.dbStage=dbState.stage;s.dbProgress=dbState.progress;
+        s.dbTypeMask=db.typeMask();
+        s.dbUsbFound=dbUsbFound;s.dbUsbSize=dbUsbSize;
+        strncpy(s.dbUsbDate,dbUsbDate,sizeof(s.dbUsbDate)-1);s.dbUsbDate[sizeof(s.dbUsbDate)-1]=0;
         s.daemonPid=(unsigned)getpid();
         s.sequence=++publishSequence;
         if(i && loopMs-lastDiag>=30000) {
@@ -416,11 +516,13 @@ int main(int argc,char **argv) {
                 used+=(size_t)len;
                 order[used]=0;
             }
-            scdiag::log("diag link=%d gps rx=%u C00=%u 203=%u accepted=%u mode=%s hdop=%d fix=%d reject=%s/%u/%u badFormat=%u noFix=%u cwb state=%u wanted=%u mask=%u free=%u occupied=%u unknown=%u priority=%u result=%u batches=%u answers=%u errors=%u cid result=%d reason=%s order=%s block=%u context=%u drive gear=%d condition=%d raw=%d brake=%d kmh=%d seq=%u",
+            scdiag::log("diag link=%d gps rx=%u C00=%u 203=%u accepted=%u mode=%s hdop=%d fix=%d reject=%s/%u/%u badFormat=%u noFix=%u nav rx=%u bad=%u mask=%u/%u/%u used=%u acc=%u rej=%s cwb state=%u wanted=%u mask=%u free=%u occupied=%u unknown=%u priority=%u result=%u batches=%u answers=%u errors=%u cid result=%d reason=%s order=%s block=%u context=%u drive gear=%d condition=%d raw=%d brake=%d kmh=%d seq=%u",
                 int(s.linkUp),s.packets,s.statusPackets,s.headingPackets,s.accepted,
-                mode==1?"3D":mode==2?"fallback":"none",s.rawHdop,s.fixCode,
+                gpsModeName(mode),s.rawHdop,s.fixCode,
                 scdiag::fallbackRejectName(s.rejectReason),s.rejectHdop,s.rejectFix,
                 s.badFormat,s.badNoFix,
+                s.navPackets,s.navBad,s.navSeen,s.navDecoded,s.navValid,s.navUsed,s.navAccepted,
+                nav::rejectName(s.navReject),
                 s.cwbState,s.cwbWanted,s.cwbMask,s.cwbFree,s.cwbOccupied,s.cwbUnknown,
                 s.cwbPriority,s.cwbResult,s.cwbBatches,s.cwbAnswers,s.cwbErrors,
                 s.cidResult,scdiag::cidReasonName(s.cidReason),order,s.cidBlock,s.cidBlockContext,

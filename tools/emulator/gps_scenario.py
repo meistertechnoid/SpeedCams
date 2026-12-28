@@ -48,6 +48,7 @@ def main():
     parser.add_argument('--bundle',type=Path,help='Exact production SpeedCam directory previously built by seventh.py')
     parser.add_argument('--database',type=Path,help='Run the synthetic eastbound approach to camera 590096')
     parser.add_argument('--sound',action='store_true',help='Enable over-speed sound in test options and expect a warning playback attempt')
+    parser.add_argument('--fallback',action='store_true',help='Invalid 0x440 raw GPS while secondary navigation positions remain valid')
     args = parser.parse_args()
     target_id=590096 if args.database else 1
     match='match id=%d '%target_id
@@ -177,7 +178,8 @@ def main():
             rt.gps.set_mode('manual', heading=heading, speed_kmh=100.0)
             devs = re.findall(r'deviceId=0x([0-9A-Fa-f]+)', guest_log())
             target = int(devs[-1], 16) if devs else None
-            sim = CarSim(rt, gear=4, condition=1, interval=0.5, target_device=target)
+            sim = CarSim(rt, gear=4, condition=1, interval=0.5, target_device=target,
+                         primary_valid=False if args.fallback else None)
             sim.start()
             try:
                 passed = False
@@ -217,12 +219,17 @@ def main():
                 'safety_subscribed': 'safety subscribed' in text,
                 'single_hmi': True,
             }
+            if args.fallback:
+                checks['nav_fallback'] = bool(
+                    'GPS nav fallback src=' in text and 'mode=nav' in text and
+                    re.search(r'nav=\d+/\d+/\d+ used=[1-3]', text) and
+                    re.search(r'navRej=none', text))
             renderer_log = (root / 'logs' / 'renderer.log').read_text(encoding='utf8', errors='replace')
             hmi = hmi_diagnostics(renderer_log)
             report['hmi'] = hmi
             checks['single_hmi'] = hmi['after_plugin'] == 0 and bool(hmi['starts'])
             if args.database:
-                checks['database']='DB count=79714 error=0' in text
+                checks['database']='DB count=208190 error=0' in text
                 report['database_sha256']=hashlib.sha256(args.database.read_bytes()).hexdigest()
             if args.sound:
                 checks['sound_warning']=bool(re.search(r'SOUND warning stamp=\d+ start wav=/opt/speedcam/bell\.wav', text) and
