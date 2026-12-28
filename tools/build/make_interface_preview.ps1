@@ -3,7 +3,7 @@ Add-Type -AssemblyName System.Drawing
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $icons = Join-Path $root 'assets\icons'
-$outDir = Join-Path $root 'docs\design'
+$outDir = Join-Path $root 'build\design'
 if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir | Out-Null }
 
 function C([string]$hex) { return [System.Drawing.ColorTranslator]::FromHtml($hex) }

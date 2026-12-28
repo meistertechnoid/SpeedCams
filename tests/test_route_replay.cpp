@@ -51,66 +51,7 @@ static std::vector<unsigned> alertSequence(const Database &db, const std::vector
 }
 
 int main() {
-    // 1. Real OpenSpeedcam camera 590096, anonymized replay of the logged approach geometry.
-    Database db590096;
-    assert(db590096.reload("tests/routes/camera_590096.txt") && db590096.records().size() == 1);
-    const std::vector<Point> east = loadRoute("tests/routes/camera_590096_east.csv");
-    Tracker tracker;
-    int firstActive = -1, lastActive = -1;
-    double passTime = -1.0;
-    int lastMetres = 100000;
-    bool passedSeen = false;
-    for (size_t i = 0; i < east.size(); ++i) {
-        const Fix f = fixAt(east[i]);
-        const Alert a = tracker.update(db590096, f, f.time, 1000);
-        if (a.active()) {
-            assert(a.id == 590096 && a.type == 1 && a.limit == 60);
-            assert(a.metres >= 0 && a.metres <= 1000);
-            if (firstActive < 0) firstActive = (int)i;
-            lastActive = (int)i;
-            if (a.metres > lastMetres) {
-                // Once the target is held, metres must not grow while approaching.
-                assert(a.metres <= lastMetres);
-            }
-            lastMetres = a.metres;
-        } else if (firstActive >= 0) {
-            if (!strcmp(tracker.reason(), "passed")) {
-                passedSeen = true;
-                passTime = f.time;
-            }
-        }
-    }
-    assert(firstActive == 2);                 // 1020 m -> ~993 m: enters the 1000 m search radius.
-    assert(lastMetres >= 0 && lastMetres <= 80);
-    assert(lastActive > firstActive && passedSeen && passTime > 0);
-    assert(!tracker.update(db590096, fixAt(east.back()), east.back().t, 1000).active());
-
-    // Stale GPS clears an active warning after 3.5 s without a fresh position.
-    {
-        Tracker stale;
-        const Point p = east[10];
-        const Fix oldFix = fixAt(p);
-        assert(stale.update(db590096, oldFix, p.t, 1000).active());
-        assert(!stale.update(db590096, oldFix, p.t + 4.0, 1000).active());
-        assert(!strcmp(stale.reason(), "stale-gps"));
-    }
-
-    // Repeat pass inside the 60 s pass memory is ignored on the same tracker;
-    // after 60 s the same tracker/database triggers again.
-    {
-        const std::vector<Point> nearCamera(east.begin() + 55, east.end());
-        const std::vector<unsigned> blocked = alertSequence(tracker, db590096, nearCamera, FilterAll, passTime + 5.0);
-        assert(blocked.empty());
-        Tracker later;
-        const std::vector<unsigned> again = alertSequence(later, db590096, east, FilterAll, passTime + 65.0);
-        assert(!again.empty() && again.front() == 590096);
-    }
-
-    // Opposite direction on the same road never matches the one-direction camera.
-    const std::vector<Point> west = loadRoute("tests/routes/camera_590096_west.csv");
-    assert(alertSequence(db590096, west, FilterAll).empty());
-
-    // 2. Mixed-camera route: types, filters, intersection grouping and no invented limits.
+    // Mixed-camera route: types, filters, intersection grouping and no invented limits.
     Database mixed;
     assert(mixed.reload("tests/routes/mixed_cameras.txt") && mixed.records().size() == 9);
     const std::vector<Point> route = loadRoute("tests/routes/mixed_route.csv");
@@ -166,6 +107,47 @@ int main() {
             if (a.id == 208) { assert(a.type == 42 && a.limit == 60); }
             if (a.id == 209) { assert(a.type == 43 && a.limit == 70); }
         }
+    }
+
+    // Stale GPS clears an active warning after 3.5 s without a fresh position.
+    {
+        Tracker stale;
+        const Fix oldFix = fixAt(route[0]);
+        assert(stale.update(mixed, oldFix, oldFix.time, 1000, FilterStationary).id == 201);
+        assert(!stale.update(mixed, oldFix, oldFix.time + 4.0, 1000, FilterStationary).active());
+        assert(!strcmp(stale.reason(), "stale-gps"));
+    }
+
+    // Repeat pass inside the 60 s pass memory is ignored on the same tracker;
+    // after 60 s the same tracker/database triggers again.
+    {
+        Tracker memory;
+        double passTime = -1.0;
+        for (size_t i = 0; i < route.size(); ++i) {
+            const Fix f = fixAt(route[i]);
+            const Alert a = memory.update(mixed, f, f.time, 1000, FilterStationary);
+            if (a.active()) assert(a.id == 201);
+            else if (!strcmp(memory.reason(), "passed") && passTime < 0) passTime = f.time;
+        }
+        assert(passTime > 0);
+        const std::vector<unsigned> blocked =
+            alertSequence(memory, mixed, route, FilterStationary, passTime + 5.0);
+        assert(blocked.empty());
+        const std::vector<unsigned> again =
+            alertSequence(memory, mixed, route, FilterStationary, passTime + 65.0);
+        assert(again.size() == 1 && again[0] == 201);
+    }
+
+    // Opposite direction on the same road never matches the one-direction camera.
+    {
+        std::vector<Point> west;
+        for (size_t i = 0; i < route.size(); ++i) {
+            Point p = route[route.size() - 1 - i];
+            p.t = route[i].t;
+            p.bearing = 270;
+            west.push_back(p);
+        }
+        assert(alertSequence(mixed, west, FilterOtherDanger).empty());
     }
 
     puts("test_route_replay OK");

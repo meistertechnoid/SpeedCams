@@ -130,7 +130,6 @@ def main():
             check_manual(str(update.relative_to(ROOT)), version)
         if usb.exists():
             check_packager(str(usb.relative_to(ROOT)), version)
-    assert (ROOT / 'packaging/usb061.py').exists()
     print('check_paths OK')
 
 

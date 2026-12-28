@@ -9,7 +9,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / 'build'
-OUT = ROOT / 'docs' / 'design'
+OUT = SRC / 'design'
 WIDTH, HEIGHT = 1280, 480
 
 FRAMES = [

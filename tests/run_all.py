@@ -103,6 +103,7 @@ def main():
         ('test_car_sim.py', []),
         ('check_thresholds.py', []),
         ('check_paths.py', []),
+        ('check_links.py', []),
         ('check_usb_r3_mingw.py', []),
         ('check_build_id.py', []),
         ('check_icons.py', []),

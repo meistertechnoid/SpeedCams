@@ -1,7 +1,7 @@
 """Generate vector 6WB cluster camera icons for the five implemented kinds.
 
 Pure Python (no Pillow). Colours follow the documented 6WB firmware palette
-(st1ng/nbtevo-carplay-advanced docs/HUD_COLOURS.md): index 11 is the stable
+(external project st1ng/nbtevo-carplay-advanced, HUD_COLOURS.md): index 11 is the stable
 orange/red accent, index 4 is white by day and bright orange at night on every
 NaviColorTable, index 9 is black (used as the opaque backplate and cut-outs,
 because index 0 is transparent and cannot erase), and index 2 is the secondary

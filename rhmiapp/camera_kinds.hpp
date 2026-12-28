@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Camera and road-warning kinds shared by the daemon and the RHMI plugin.
-// Names and identifiers follow the RadarBase reference list of camera and warning types:
-// https://radarbase.info/forum/topik/446 (and the matching getObjectTypes ids).
+// Names and identifiers follow the RadarBase reference list of camera and warning types
+// (and the matching getObjectTypes ids).
 #pragma once
 
 namespace nbt { namespace cameras {
