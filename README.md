@@ -22,16 +22,20 @@ SpeedCam показывает предупреждения в интерфейс
 - **Обновление базы с USB** — загрузка `cameras.txt` с флешки прямо из меню, выбор более свежей базы по дате, возврат встроенной базы и удаление пользовательской копии.
 - **Экран «Ближайшие камеры»** — радар в переднем полукруге ±90° с радиусом 1000 м, кольцами 300/500/1000 м, группировкой камер и поддержкой до 50 целей.
 - **Оверлей на центральном дисплее** — расстояние, ограничение, тип камеры и скорость; настраиваются положение, размер, прозрачность, показ только в SpeedCam или везде, отображение шкалы и включение только при превышении.
-- **Приборная панель 6WB/6WA и HUD** — автоматическое или ручное определение приборки, проекции HUD F20/F30/F10/F15, режимы 6WB «Свободные поля / Адаптивный / Приоритет», знак ограничения, иконка камеры, тип камеры с прокруткой и расстояние. **ПРОТЕСТИРОВАНО ТОЛЬКО НА F30 6WB БЕЗ HUD**
+- **Приборная панель 6WB/6WA и HUD** — автоматическое или ручное определение приборки, проекции HUD F20/F30/F10/F15, чекбокс приоритета 6WB (снят — только свободные буферы, установлен — приоритет), знак ограничения, иконка камеры, тип камеры с прокруткой и расстояние. **ПРОТЕСТИРОВАНО ТОЛЬКО НА F30 6WB БЕЗ HUD**
 - **Звуковое предупреждение** — сигнал `bell.wav` при превышении порога, включение/выключение и громкость 25/50/75/100 %.
 - **Настройки и диагностика** — параметры сохраняются в `/var/opt/SpeedCam/`, журнал работы пишется в `/dev/shmem/SpeedCam.log`; меню доступно на русском, английском и немецком языках.
 - **Резервный GPS** — при недоступности основного источника SpeedCam использует согласованные данные вторичных MOST-источников.
 
-В меню SpeedCam доступны разделы: «Ближайшие камеры», «Движение и GPS», «Предупреждения», «Приборная панель», «Звук», «База камер», «Диагностика» и «О приложении».
+В меню SpeedCam доступны разделы: «Ближайшие камеры», «Движение и GPS», «Настройки» (внутри — «Предупреждения», «Приборная панель», «Оверлей», «Звук»), «База камер», «Диагностика» и «О приложении».
+
+Актуальную выгрузку базы камер можно скачать на [openspeedcam.net/export](https://openspeedcam.net/export) — для этого нужна регистрация на сайте. Сохраните файл как `cameras.txt` и загрузите его через меню «База камер» → «Загрузить с USB».
 
 ## Установка и обновление
 
 > **Важно:** устанавливайте и обновляйте SpeedCam только на стоянке, по SSH с правами root. Не прерывайте запись и заранее сохраните резервную копию. SpeedCam рассчитан на NBT Evo ID5/ID6 Light (эталон HMI F30 007_051_002). Часть возможностей проверена в IDEmu и хостовых тестах; перед использованием на автомобиле проверяйте совместимость.
+
+Краткая инструкция по установке: [`install.md`](install.md).
 
 Пакет `SpeedCam-0.7.15-USB.zip` предназначен для обновления уже установленной SpeedCam. Распакуйте архив на USB-флешку. На NBT найдите имя флешки в `/mnt` и выполните команды по одной:
 
@@ -121,3 +125,133 @@ Required Notice:
 Сведения об иконках камер: [`assets/radarbase/README.md`](assets/radarbase/README.md).
 
 Права на внешние библиотеки, образы и сторонние материалы в проект не входят.
+
+---
+
+## English
+
+**SpeedCam** is an application and background service for BMW NBT Evo (ID5/ID6 Light) that warns about speed cameras and road hazards using GPS.
+
+SpeedCam shows warnings in the media interface, on the central display, in the 6WB/6WA instrument cluster and HUD projection, and provides a nearest-camera radar.
+
+Current version: **0.7.15**, built-in OpenSpeedcam database dated 21.12.2026 (208,190 entries).
+
+> **Stock files are untouchable.** SpeedCam does not modify, replace, or substitute stock NBT files: `HmiMain3D`, libraries, resources, configuration, or images. Stock files are read-only. Installation, update, and rollback work only with SpeedCam's own files and backups.
+
+### Preview
+
+| SpeedCam tile with warning | Nearest cameras screen |
+| --- | --- |
+| ![SpeedCam tile with warning](previews/speedcam-tile.png) | ![Nearest cameras screen](previews/nearest-cameras.png) |
+
+### What SpeedCam can do
+
+- **GPS camera and hazard warnings** — takes direction, distance, and speed limit into account; warns on approaching a camera, exceeding the threshold, and passing the camera.
+- **OpenSpeedcam database** — built-in database dated 21.12.2026 with 208,190 entries; supports fixed cameras, DPS posts, red-light cameras, section/paired cameras, mobile cameras, and point average-speed warnings.
+- **Flexible filters** — 13 camera and hazard categories, including pedestrian crossings, signs, speed bumps, bad road, dangerous turns, and intersections.
+- **USB database updates** — load `cameras.txt` from a flash drive directly from the menu, select the newer database by date, restore the built-in database, or delete the user copy.
+- **Nearest cameras screen** — ±90° forward radar with a 1000 m range, 300/500/1000 m rings, camera grouping, and support for up to 50 targets.
+- **Central display overlay** — distance, limit, camera type, and speed; configurable position, size, opacity, SpeedCam-only or everywhere display, scale display, and over-speed-only mode.
+- **6WB/6WA instrument cluster and HUD** — automatic or manual cluster detection, HUD profiles F20/F30/F10/F15, 6WB priority checkbox (unchecked: free buffers only; checked: priority), speed-limit sign, camera icon, camera type with scrolling, and distance. **TESTED ONLY ON F30 6WB WITHOUT HUD**
+- **Sound warning** — `bell.wav` signal when the threshold is exceeded, on/off control, and 25/50/75/100 % volume.
+- **Settings and diagnostics** — settings are stored in `/var/opt/SpeedCam/`, the log is written to `/dev/shmem/SpeedCam.log`; the menu is available in Russian, English, and German.
+- **GPS fallback** — when the primary source is unavailable, SpeedCam uses consistent data from secondary MOST sources.
+
+SpeedCam menu sections: **Nearest cameras**, **Motion and GPS**, **Settings** (Warnings, Instrument cluster, Overlay, Sound), **Camera database**, **Diagnostics**, and **About**.
+
+The latest camera database export can be downloaded from [openspeedcam.net/export](https://openspeedcam.net/export) — registration on the site is required. Save it as `cameras.txt` and load it via **Camera database** → **Load from USB**.
+
+### Installation and update
+
+> **Important:** install and update SpeedCam only while parked, via SSH as root. Do not interrupt writes and keep a backup. SpeedCam targets NBT Evo ID5/ID6 Light (HMI F30 007_051_002 reference). Some features have been verified in IDEmu and host tests; verify compatibility before using in a car.
+
+Quick installation guide: [`install.md`](install.md).
+
+`SpeedCam-0.7.15-USB.zip` is intended for updating an existing SpeedCam installation. Extract the archive to a USB flash drive. On the NBT, find the flash drive name in `/mnt` and run the commands one by one:
+
+```sh
+U=/mnt/umass00100t7/SpeedCam-0.7.15
+sh "$U/speedcam-install.sh" check
+sh "$U/speedcam-install.sh" install
+```
+
+- `check` verifies package checksums, the current installation, and the camera database.
+- `install` creates a backup in `/opt/speedcam-backup/upgrade-0715/previous`, replaces only SpeedCam files, and returns `/fs/sda0` to read-only mode.
+- Settings in `/var/opt/SpeedCam/` are preserved.
+- Stock NBT, HMI, and `nbt-aad` files are not touched.
+
+After a successful installation, restart the NBT normally and check:
+
+```sh
+pidin ar | grep nbt-speedcamsd
+cat /dev/shmem/SpeedCam.log
+```
+
+Expected lines: `daemon 0.7.15`, `create version=0.7.15`, `DB count=208190 error=0`, and `CDS driving.gear subscribed`.
+
+#### Rollback
+
+```sh
+U=/mnt/umass00100t7/SpeedCam-0.7.15
+sh "$U/speedcam-install.sh" rollback
+```
+
+Restart the NBT after rollback. The SpeedCam backup and settings remain in place.
+
+Detailed steps, manual installation, checksums, and post-reboot verification are described in [`packaging/UPDATE-0.7.15.md`](packaging/UPDATE-0.7.15.md). Initial installation and legacy SSH/USB options are in [`packaging/INSTALL.md`](packaging/INSTALL.md) and [`packaging/INSTALL-USB.md`](packaging/INSTALL-USB.md).
+
+### Building from source
+
+Requirements:
+
+- Windows and Python 3.10+;
+- QNX SDP 6.5 with `qcc` in `PATH`, configured `QNX_HOST`, `QNX_TARGET`, and a license;
+- local QNX libraries `rhmiapp/lib/libAppFramework.A.so` and `libCoreFramework.A.so` from the HMI kit (not tracked in Git).
+
+Production bundle and host tests:
+
+```powershell
+python -B tools/build/build.py
+python -B tests/run_all.py
+```
+
+Build output is `build/SpeedCam`: plugin, daemon, camera database, `bell.wav`, resources, `BUILD.txt`, and `SHA256SUMS`. To build the USB update archive:
+
+```powershell
+python -B packaging/usb0715.py
+```
+
+IDEmu virtual-car check:
+
+```powershell
+python -X utf8 -B tools/emulator/gps_scenario.py
+```
+
+### Credits
+
+Thanks to the authors and projects whose materials helped build SpeedCam:
+
+- **[Sq00ky/Supra-iDrive6-Android-Auto](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)** (NBT-AAD) — thanks for researching NBT ABI and plugin loading; part of the ABI code is adapted from this project.
+- **[wyzowl/sfx-kit](https://github.com/wyzowl/sfx-kit)** — thanks for audio assets; `bell.wav` is derived from `sounds/tones/tone-ding-high.wav` (CC0 1.0).
+- **[st1ng/nbtevo-carplay-advanced](https://github.com/st1ng/nbtevo-carplay-advanced)** — thanks for 6WB/HUD palette reference materials (`HUD_COLOURS.md`).
+
+Additional thanks:
+
+- **OpenSpeedcam** and **OpenStreetMap** contributors for camera data;
+- **RadarBase** for the camera type reference and source icons.
+
+### License and third-party materials
+
+SpeedCam code is distributed under **PolyForm Noncommercial 1.0.0** — see [`LICENSE.md`](LICENSE.md).
+
+Required Notice:
+
+> Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+
+Camera database and data license information: [`packaging/DATABASE-NOTICE.md`](packaging/DATABASE-NOTICE.md), [`assets/database/NOTICE.md`](assets/database/NOTICE.md).
+
+Sound information: [`packaging/SOUND-NOTICE.md`](packaging/SOUND-NOTICE.md).
+
+Camera icon information: [`assets/radarbase/README.md`](assets/radarbase/README.md).
+
+Rights to external libraries, images, and third-party materials are not part of this project.

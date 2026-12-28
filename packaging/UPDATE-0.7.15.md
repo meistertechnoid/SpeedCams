@@ -59,16 +59,16 @@ echo $?
 В каталоге `new` должен появиться комплект файлов. Команда проверки базы должна вернуть код 0 и строку с `loaded=208190`. Сверьте суммы cksum с эталоном. Для проверки звука в комплекте также лежит `bell.wav`; если он отсутствует в `new`, остановитесь до установки.
 
 ~~~text
-2685549997 125652 libSpeedCam.so
-2683694792 32221 SpeedCam.xml
+1261399504 125644 libSpeedCam.so
+3416203219 33340 SpeedCam.xml
 1889154949 557 SpeedCam.manifest
 93808353 3231 SpeedCam.pba
-1737348913 177044 SpeedCam_ALL_Images.zip
-2958981688 5131 SpeedCam_ALL_Texts.zip
-1101848524 506991 nbt-speedcamsd
+1170106760 177044 SpeedCam_ALL_Images.zip
+2820229726 6430 SpeedCam_ALL_Texts.zip
+141403999 511417 nbt-speedcamsd
 207481732 7911740 cameras.txt
 506857742 71618 bell.wav
-622185827 6755 speedcam-install.sh
+4059708116 6753 speedcam-install.sh
 696557213 1381 DATABASE-NOTICE.md
 2002422760 865 SOUND-NOTICE.md
 2095719095 7049 CC0-1.0.txt
