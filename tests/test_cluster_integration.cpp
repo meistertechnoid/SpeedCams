@@ -1409,6 +1409,58 @@ static void testPriorityContinuousNavHandoff() {
     puts("  priority continuous nav handoff R36 OK");
 }
 
+// Switching away from priority must clear our fields and let free/adaptive
+// reclaim them without restarting the daemon (using confirmed cleanup).
+static void testModeSwitchRestoresAdaptive() {
+    Config cfg = config();
+    ClusterT<FakePort> cl(cfg);
+    FakePort &fp = cl.port;
+    cl.start();
+    fp.navSet(0x17, true, 10);
+    fp.navText(0x1a, "Street", 10);
+    Alert a = alert();
+    cl.updateAt(a, ElemSign, ModePriority, 20);
+    fp.pump(20);
+    assert(cl.diagnostics().chosen == ElemSign);
+    assert(fp.core.fieldState(0x18).owner == kOwnerSpeedCam);
+    assert(fp.sawFkt(kAddBitmap));
+    fp.sent.clear();
+    // Tap "Adaptive" in the menu while the same warning is active.
+    cl.updateAt(a, ElemSign, ModeAdaptive, 100);
+    assert(cl.diagnostics().chosen == 0);
+    fp.pump(100);
+    bool hidSign = false;
+    for (size_t i = 0; i < fp.sent.size(); ++i)
+        if (fp.sent[i].fkt == kSetVisibility && rdBe16(&fp.sent[i].data[0]) == 0x18 && fp.sent[i].data[2] == 0)
+            hidSign = true;
+    assert(hidSign);
+    // After the confirmed cleanup and ownership handoff, adaptive re-borrows
+    // the released field within the normal update loop (no restart).
+    uint32_t t = 200;
+    for (int i = 0; i < 5 && cl.diagnostics().chosen != ElemSign; ++i, t += 100) {
+        cl.updateAt(a, ElemSign, ModeAdaptive, t);
+        fp.pump(t);
+    }
+    assert(cl.diagnostics().chosen == ElemSign);
+    assert(fp.core.fieldState(0x18).owner == kOwnerSpeedCam);
+    // Same live switch back to free mode after another priority takeover.
+    for (int i = 0; i < 5 && cl.diagnostics().chosen != ElemSign; ++i, t += 100) {
+        cl.updateAt(a, ElemSign, ModePriority, t);
+        fp.pump(t);
+    }
+    assert(cl.diagnostics().chosen == ElemSign);
+    for (int i = 0; i < 8; ++i, t += 100) {
+        cl.updateAt(a, ElemSign, ModeFree, t);
+        fp.pump(t);
+        if (cl.diagnostics().chosen == ElemSign && fp.core.fieldState(0x18).owner == kOwnerSpeedCam &&
+            fp.core.fieldState(0x18).visible == 2)
+            break;
+    }
+    assert(cl.diagnostics().chosen == ElemSign);
+    assert(fp.core.fieldState(0x18).owner == kOwnerSpeedCam);
+    puts("  mode switch restores adaptive/free live OK");
+}
+
 int main() {
     testAdaptiveExample();
     testCameraTypeScroll();
@@ -1432,6 +1484,7 @@ int main() {
     testFullAckTimerDistanceAndParallel();
     testPrioritySignStableGeneration();
     testPriorityContinuousNavHandoff();
+    testModeSwitchRestoresAdaptive();
     puts("test_cluster_integration OK");
     return 0;
 }

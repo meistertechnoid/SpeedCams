@@ -388,6 +388,125 @@ int main() {
         c.onMessage(nav, 300);
         assert((c.snapshot(300).indirectBlockedMask & ElemScale) == 0);
     }
+    // Real F30/F06 6WB answer shapes: TextareaSetText is answered with
+    // [handle][encoding] (3 bytes) and ImageAddBitmap C05 with the four-byte
+    // [handle][bitmapId][segment][01] ACK. Both must complete the call without
+    // ambiguity, and their copies must be recognised as copies.
+    {
+        Core c(cfg); c.setLink(true, 0x2006, 0); c.setHost(0x102, 0);
+        nbt::most::Msg mt;
+        assert(sendGroupCall(c, kTextareaSetText, setText(0x1a, "Camera"), 10, mt));
+        uint8_t shortText[] = {0, 0x1a, 0};
+        LoopWire ta(0x0102, 0x2006, kTextareaSetText, nbt::most::kOpResultAck,
+                    std::vector<uint8_t>(shortText, shortText + 3));
+        c.onMessage(ta.v, 11);
+        assert(c.stats().ambiguous == 0 && c.stats().strays == 0);
+        assert(c.fieldState(0x1a).stage == kStageAck);
+        std::vector<uint8_t> bm;
+        const uint8_t head[] = {0, 0x18, 0, 0, 0, 2, 0x81, 1, 1, 0, 0, 42, 0, 42};
+        bm.assign(head, head + sizeof(head));
+        for (int i = 0; i < 8; ++i) bm.push_back((uint8_t)i);
+        nbt::most::Msg mb;
+        assert(sendGroupCall(c, kAddBitmap, bm, 20, mb));
+        uint8_t bitmapAck[] = {0, 0x18, 0, 1};
+        LoopWire ba(0x0102, 0x2006, kAddBitmap, nbt::most::kOpResultAck,
+                    std::vector<uint8_t>(bitmapAck, bitmapAck + 4));
+        c.onMessage(ba.v, 21);
+        assert(c.stats().ambiguous == 0 && c.stats().strays == 0);
+        assert(c.fieldState(0x18).stage == kStageAck);
+        // Copies of the short text/bitmap answers are our copies, not foreign writes.
+        LoopWire tc(0x0102, 0x2033, kTextareaSetText, nbt::most::kOpResultAck,
+                    std::vector<uint8_t>(shortText, shortText + 3));
+        LoopWire bc(0x0102, 0x2033, kAddBitmap, nbt::most::kOpResultAck,
+                    std::vector<uint8_t>(bitmapAck, bitmapAck + 4));
+        c.onMessage(tc.v, 12);
+        c.onMessage(bc.v, 22);
+        assert((c.snapshot(22).indirectBlockedMask & (ElemType | ElemSign)) == 0);
+    }
+    // A 6WB vector icon repeats the same ImageSetFillColor (for example
+    // 11, 9, 4, 9) while several calls are in flight. Identical calls are
+    // acknowledged in FIFO order; they must not become ambiguous and block
+    // the whole icon group (stationary camera kind 1 had 20 polygons).
+    {
+        Core c(cfg); c.setLink(true, 0x2006, 0); c.setHost(0x102, 0);
+        assert(c.takeover(ElemIcon, 5) == ElemIcon);
+        c.setAlertId(9, 5);
+        Batch b("icon duplicate fill");
+        b.add(kRemoveAllItems, removeAllItems(0x1f));
+        b.add(kSetFillColor, setFillColor(0x1f, 11));
+        b.add(kAddPolygon, addPolygon(0x1f, 0, kPolygon, {shapes::pt(0,0), shapes::pt(10,0), shapes::pt(0,10)}));
+        b.add(kSetFillColor, setFillColor(0x1f, 9));
+        b.add(kAddPolygon, addPolygon(0x1f, 1, kPolygon, {shapes::pt(2,2), shapes::pt(12,2), shapes::pt(2,12)}));
+        b.add(kSetFillColor, setFillColor(0x1f, 4));
+        b.add(kAddPolygon, addPolygon(0x1f, 2, kPolygon, {shapes::pt(4,4), shapes::pt(14,4), shapes::pt(4,14)}));
+        b.add(kSetFillColor, setFillColor(0x1f, 9)); // identical to the earlier fill colour 9
+        b.add(kAddPolygon, addPolygon(0x1f, 3, kPolygon, {shapes::pt(6,6), shapes::pt(16,6), shapes::pt(6,16)}));
+        b.add(kSetVisibility, setVisibility(0x1f, true), true);
+        assert(c.submit(b, 10) == kQueued);
+        std::vector<nbt::most::Msg> sent;
+        for (uint32_t i = 0; i < 8; ++i) {
+            nbt::most::Msg m;
+            assert(c.next(10 + i, m));
+            m.src = c.selfAddress();
+            assert(c.sendAllowed(m, 10 + i));
+            sent.push_back(m);
+        }
+        for (size_t i = 0; i < sent.size(); ++i) deliverDirect(c, sent[i], 30 + (uint32_t)i);
+        assert(c.stats().ambiguous == 0);
+        nbt::most::Msg poly3;
+        assert(c.next(100, poly3));
+        poly3.src = c.selfAddress(); assert(c.sendAllowed(poly3, 100));
+        deliverDirect(c, poly3, 101);
+        nbt::most::Msg show;
+        assert(c.next(102, show));
+        show.src = c.selfAddress(); assert(c.sendAllowed(show, 102));
+        deliverDirect(c, show, 103);
+        assert(c.stats().ambiguous == 0);
+        TerminalSnapshot snap = c.snapshot(104);
+        bool confirmed = false;
+        for (size_t i = 0; i < snap.events.size(); ++i)
+            if (snap.events[i].group == ElemIcon && snap.events[i].result == kGroupResultConfirmed) confirmed = true;
+        assert(confirmed);
+    }
+    // Foreign host answers without a visible command: in priority mode a
+    // successful takeover lifts the indirect block; a foreign frame answer
+    // marks the frame borrowed instead of blocking every panel update.
+    {
+        Core c(cfg); c.setLink(true, 0x2006, 0); c.setHost(0x102, 0);
+        uint8_t other[] = {0, 0x1a, 0};
+        LoopWire ind(0x0102, 0x2077, kTextareaSetText, nbt::most::kOpResultAck,
+                     std::vector<uint8_t>(other, other + 3));
+        c.onMessage(ind.v, 10);
+        assert((c.snapshot(10).blockedMask & ElemType) != 0);
+        assert((c.snapshot(10).sharedMask & ElemType) == 0);
+        assert(c.takeover(ElemType, 20) == ElemType);
+        assert((c.snapshot(20).blockedMask & ElemType) == 0);
+        uint8_t frameOn[] = {0, 0x17, 1};
+        LoopWire fr(0x0102, 0x2077, kSetVisibility, nbt::most::kOpResultAck,
+                    std::vector<uint8_t>(frameOn, frameOn + 3));
+        c.onMessage(fr.v, 30);
+        assert(c.fieldState(0x17).owner == kOwnerFactoryNav && c.fieldState(0x17).visible == 2);
+        Batch child("child"); child.add(kSetFillColor, setFillColor(0x23, 4));
+        assert(c.submit(child, 40) == kQueued);
+        uint8_t frameOff[] = {0, 0x17, 0};
+        LoopWire fh(0x0102, 0x2077, kSetVisibility, nbt::most::kOpResultAck,
+                    std::vector<uint8_t>(frameOff, frameOff + 3));
+        c.onMessage(fh.v, 50);
+        assert(c.fieldState(0x17).owner == kOwnerNone && c.fieldState(0x17).visible == 1);
+        // During a live priority warning an owned field overwritten by another
+        // client's answer stays owned and is redrawn, not blocked forever.
+        Core p(cfg); p.setLink(true, 0x2006, 0); p.setHost(0x102, 0);
+        assert(p.takeover(ElemType, 5) == ElemType);
+        p.setAlertId(77, 5);
+        LoopWire ow(0x0102, 0x2077, kTextareaSetText, nbt::most::kOpResultAck,
+                    std::vector<uint8_t>(other, other + 3));
+        p.onMessage(ow.v, 10);
+        assert((p.snapshot(10).blockedMask & ElemType) == 0);
+        assert(!p.fieldState(0x1a).indirectBlocked);
+        assert((p.takeOverwrites() & ElemType) != 0);
+        Batch redraw("redraw"); redraw.add(kTextareaSetText, setText(0x1a, "Camera"));
+        assert(p.submit(redraw, 20) == kQueued);
+    }
     // R9: a short answer that only repeats the handle cannot distinguish two
     // operations with the same fkt/handle but different payload; both become
     // ambiguous, the key is blocked and no false ACK is recorded.

@@ -282,7 +282,8 @@ int main(){
     assert(!stale.parked());
     Settings defaults;
     assert(defaults.v[Overlay]==1 && defaults.v[Everywhere]==1 && defaults.v[Mode]==ModeAdaptive);
-    assert(defaults.v[TypeScroll]==1);
+    assert(defaults.v[TypeScroll]==1 && defaults.v[ClusterType]==ClusterAuto &&
+           defaults.v[ProjectionProfile]==ProjectionOff);
     assert(mask(s,false,false)==0);
     assert(mask(s,true,false)==ElemAll);
     s.v[SignOff]=1;
@@ -317,23 +318,58 @@ int main(){
         Settings old3; assert(old3.loadFile("build/display-scd3-old.txt"));
         assert(old3.v[Mode]==ModeFree && old3.v[DistanceOff]==0 && old3.v[TypeOff]==1);
         assert(old3.v[TypeScroll]==1);
+        assert(old3.v[ClusterType]==ClusterAuto && old3.v[ProjectionProfile]==ProjectionOff);
         old3.v[TypeScroll]=0;
         assert(old3.saveFile("build/display-scd3.txt"));
         Settings again; assert(again.loadFile("build/display-scd3.txt"));
         assert(again.v[Mode]==ModeFree && again.v[DistanceOff]==0 && again.v[TypeOff]==1);
         assert(again.v[TypeScroll]==0);
-        // Direct radio-button setters persist and reject out-of-range values.
+        assert(again.v[ClusterType]==ClusterAuto && again.v[ProjectionProfile]==ProjectionOff);
+        // 19-field 0.7.13 file keeps values and gets Auto/Off for new fields.
+        f=fopen("build/display-scd3-19.txt","w"); assert(f);
+        fprintf(f,"SCD3 "); for(int i=0;i<19;i++) fprintf(f,"%u ",again.v[i]); fclose(f);
+        Settings old19; assert(old19.loadFile("build/display-scd3-19.txt"));
+        assert(old19.v[TypeScroll]==0 && old19.v[ClusterType]==ClusterAuto &&
+               old19.v[ProjectionProfile]==ProjectionOff);
+        // 20-field intermediate file keeps ClusterType and defaults Projection to Off.
+        f=fopen("build/display-scd3-20.txt","w"); assert(f);
+        fprintf(f,"SCD3 "); for(int i=0;i<19;i++) fprintf(f,"%u ",again.v[i]);
+        fprintf(f,"2"); fclose(f);
+        Settings old20; assert(old20.loadFile("build/display-scd3-20.txt"));
+        assert(old20.v[ClusterType]==2 && old20.v[ProjectionProfile]==ProjectionOff);
+        // New 21-field file round-trips both new fields.
+        again.v[ClusterType]=Cluster6WA; again.v[ProjectionProfile]=ProjectionF10F15;
+        assert(again.saveFile("build/display-scd3-new.txt"));
+        Settings modern; assert(modern.loadFile("build/display-scd3-new.txt"));
+        assert(modern.v[ClusterType]==Cluster6WA && modern.v[ProjectionProfile]==ProjectionF10F15);
+        // Extra tokens and out-of-range values reject the whole file.
+        f=fopen("build/display-scd3-extra.txt","w"); assert(f);
+        fprintf(f,"SCD3 "); for(int i=0;i<Count;i++) fprintf(f,"%u ",modern.v[i]);
+        fprintf(f,"7"); fclose(f);
+        Settings bad; assert(!bad.loadFile("build/display-scd3-extra.txt"));
+        modern.v[ClusterType]=4;
+        assert(modern.saveFile("build/display-scd3-bad.txt"));
+        assert(!bad.loadFile("build/display-scd3-bad.txt"));
+        // Direct setters persist through explicit paths and reject out-of-range values.
         Settings direct;
-        direct.set(Mode,2);
+        remove("build/display-direct1.txt");
+        assert(direct.setIn(Mode,2,"build","build/display-direct1.txt","build/display-direct1.tmp"));
         assert(direct.v[Mode]==2);
-        direct.set(Mode,2);
+        assert(direct.setIn(Mode,2,"build","build/display-direct1.txt","build/display-direct1.tmp"));
         assert(direct.v[Mode]==2);
-        assert(!direct.set(Mode,3));
+        assert(!direct.setIn(Mode,3,"build","build/display-direct1.txt","build/display-direct1.tmp"));
         assert(direct.v[Mode]==2);
-        direct.set(Size,2); direct.set(Opacity,1);
+        remove("build/display-direct2.txt");
+        assert(direct.setIn(ClusterType,Cluster6WA,"build","build/display-direct2.txt","build/display-direct2.tmp"));
+        remove("build/display-direct3.txt");
+        assert(direct.setIn(ProjectionProfile,ProjectionF20F30,"build","build/display-direct3.txt","build/display-direct3.tmp"));
+        assert(!direct.setIn(ClusterType,4,"build","build/display-direct2.txt","build/display-direct2.tmp"));
+        assert(!direct.setIn(ProjectionProfile,4,"build","build/display-direct3.txt","build/display-direct3.tmp"));
+        direct.v[Size]=2; direct.v[Opacity]=1;
         assert(direct.saveFile("build/display-set.txt"));
         Settings loadedDirect; assert(loadedDirect.loadFile("build/display-set.txt"));
-        assert(loadedDirect.v[Mode]==2 && loadedDirect.v[Size]==2 && loadedDirect.v[Opacity]==1);
+        assert(loadedDirect.v[Mode]==2 && loadedDirect.v[Size]==2 && loadedDirect.v[Opacity]==1 &&
+               loadedDirect.v[ClusterType]==Cluster6WA && loadedDirect.v[ProjectionProfile]==ProjectionF20F30);
         // Display setters must actually persist through temp file + rename (0.7.10 fix).
         remove("build/display-persist.txt");
         remove("build/display-persist.tmp");
@@ -348,11 +384,12 @@ int main(){
         // Rejecting an out-of-range value must not touch the persisted file.
         assert(!persisted.setIn(Mode,99,"build","build/display-persist.txt","build/display-persist.tmp"));
         assert(persisted.v[Mode]==ModePriority);
-        // A failed rename must report false, keep the in-memory change and remove the temp file.
+        // A failed rename must report false, leave the applied settings unchanged and remove the temp file.
         remove("build/display-fail.tmp");
         Settings failed;
+        const unsigned oldSize=failed.v[Size];
         assert(!failed.setIn(Size,2,"build","build/no-such-display-dir/display","build/display-fail.tmp"));
-        assert(failed.v[Size]==2);
+        assert(failed.v[Size]==oldSize);
         assert(stat("build/display-fail.tmp",&tempStat)!=0);
         remove("build/display-persist.txt");
     }

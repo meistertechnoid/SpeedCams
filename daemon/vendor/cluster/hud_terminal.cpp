@@ -3,6 +3,7 @@
 #include "cluster/hud_terminal.hpp"
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <algorithm>
 #include <string.h>
@@ -23,6 +24,75 @@ uint32_t nowMs() {
 uint32_t left(uint32_t from, uint32_t span, uint32_t now) {
     uint32_t gone = now - from;
     return gone >= span ? 0 : span - gone;
+}
+
+struct MeasureFormSpec {
+    bool marked;      // [handle][01] instead of bare [handle]
+    uint8_t txType;   // 0 or 4
+    const char* name; // "marked" / "bare"
+};
+
+// The ImageGetSize request forms. 6WA answers the bare form on handle 5; a
+// 6WB may answer only the marked form, and on transmission type 4. The F31
+// capture used the marked form; the F54/6WA form is bare.
+int measureFormList(uint8_t instance, uint16_t handle, MeasureFormSpec* out) {
+    static const MeasureFormSpec kHud6wb[4] = {
+        {true, 4, "marked"}, {true, 0, "marked"}, {false, 4, "bare"}, {false, 0, "bare"}
+    };
+    static const MeasureFormSpec kCluster6wa[4] = {
+        {false, 0, "bare"}, {true, 0, "marked"}, {false, 4, "bare"}, {true, 4, "marked"}
+    };
+    static const MeasureFormSpec kHud8202[4] = {
+        {true, 4, "marked"}, {false, 0, "bare"}, {true, 0, "marked"}, {false, 4, "bare"}
+    };
+    const MeasureFormSpec* list = kHud6wb;
+    if (instance == 2) list = kHud8202;
+    else if (handle == 0x05) list = kCluster6wa;
+    for (int i = 0; i < 4; ++i) out[i] = list[i];
+    return 4;
+}
+
+MeasureFormSpec measureFormAt(uint8_t instance, uint16_t handle, int idx) {
+    MeasureFormSpec list[4];
+    const int n = measureFormList(instance, handle, list);
+    MeasureFormSpec none = {false, 0, "none"};
+    if (idx < 0 || idx >= n) return none;
+    return list[idx];
+}
+
+// A six-byte [handle][w][h] answer, or the seven-byte marked form
+// [handle][01][w][h]. The F31 hardware capture returns the six-byte form;
+// the seven-byte form has the selector byte before the dimensions.
+// First bytes of an unexpected reply for the log: "00 1F 01 ...".
+std::string hexBytes(const uint8_t* data, size_t len, size_t max = 12) {
+    static const char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    if (!data) len = 0;
+    for (size_t i = 0; i < len && i < max; ++i) {
+        if (i) out.push_back(' ');
+        out.push_back(kHex[(data[i] >> 4) & 0x0f]);
+        out.push_back(kHex[data[i] & 0x0f]);
+    }
+    if (len > max) out += " ...";
+    return out;
+}
+
+bool sizeAnswerValues(const most::View& m, uint16_t handle, int& w, int& h) {
+    if (m.fkt != kGetSize) return false;
+    if (m.op != most::kOpResultAck && m.op != most::kOpStatus) return false;
+    if (m.len == 6) {
+        if (rdBe16(m.data) != handle) return false;
+        w = rdBe16(m.data + 2);
+        h = rdBe16(m.data + 4);
+        return true;
+    }
+    if (m.len == 7 && m.data[2] == 1) {
+        if (rdBe16(m.data) != handle) return false;
+        w = rdBe16(m.data + 3);
+        h = rdBe16(m.data + 5);
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -79,7 +149,10 @@ Core::Core(const Config& cfg)
       status_(kOffline), changed_(false), haveCurrent_(false),
       nextCall_(0), testErrors_(0), testSent_(0), batchStartMs_(0), recent_(cfg.copyMs), tag_(1), epoch_(0),
       releaseSerial_(0), haveCurrentRelease_(false), currentReleaseSerial_(0),
-      measureDue_(false), measureInFlight_(false), measureLate_(false), measureSentMs_(0), haveSize_(false), sizeW_(0), sizeH_(0),
+      measureDue_(false), measureInFlight_(false), measureLate_(false), measureUnsent_(false),
+      measureListening_(false), measureExhausted_(false), measureRefused_(false), measureAnyTimeout_(false),
+      measureForm_(0), measureTag_(0), lastNextWasMeasure_(false), measureSentMs_(0),
+      haveSize_(false), sizeW_(0), sizeH_(0),
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
       barsHidden_(false), sendingRestore_(false), frameOffSeen_(false), sendingHide_(false), restoreDue_(false),
       nativeGeneration_(0),
@@ -106,6 +179,71 @@ bool Core::measuredSize(int& w, int& h) const {
     w = sizeW_;
     h = sizeH_;
     return true;
+}
+
+void Core::note(const char* fmt, ...) {
+    if (!cfg_.logLine) return;
+    char line[192];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    cfg_.logLine(line, cfg_.logUser);
+}
+
+void Core::beginMeasure() {
+    cancelMeasure();
+    if (!cfg_.measureHandle) return;
+    measureDue_ = true;
+    measureListening_ = true;
+}
+
+void Core::cancelMeasure() {
+    measureDue_ = false;
+    measureInFlight_ = false;
+    measureLate_ = false;
+    measureUnsent_ = false;
+    measureListening_ = false;
+    measureExhausted_ = false;
+    measureRefused_ = false;
+    measureAnyTimeout_ = false;
+    measureForm_ = 0;
+    measureTag_ = 0;
+}
+
+// The current form got no size: try the next form. Once all forms are done,
+// an explicit refusal on every form ends the session; otherwise keep listening
+// for a late answer while the defaults stand.
+void Core::nextMeasureForm(uint32_t now, bool refused, const char* why) {
+    (void)now;
+    (void)why;
+    measureDue_ = false;
+    measureInFlight_ = false;
+    measureLate_ = false;
+    measureUnsent_ = false;
+    if (!refused) measureAnyTimeout_ = true;
+    const int count = cfg_.measureForms ? 4 : 1;
+    ++measureForm_;
+    if (measureForm_ < count) {
+        measureListening_ = true;
+        measureExhausted_ = false;
+        measureRefused_ = false;
+        measureDue_ = true;
+        return;
+    }
+    if (!measureAnyTimeout_ && refused) {
+        measureListening_ = false;
+        measureExhausted_ = false;
+        measureRefused_ = true;
+        note("refused-all inst=%u handle=0x%02X forms=%d",
+             (unsigned)cfg_.instance, cfg_.measureHandle, count);
+    } else {
+        measureListening_ = true;
+        measureExhausted_ = true;
+        measureRefused_ = false;
+        note("exhausted inst=%u handle=0x%02X forms=%d timeout=1",
+             (unsigned)cfg_.instance, cfg_.measureHandle, count);
+    }
 }
 
 void Core::noteField(uint16_t h, uint8_t role, uint8_t owner, uint16_t fkt, uint32_t now,
@@ -164,10 +302,11 @@ unsigned Core::evidenceRights() const {
                 if (!(f.permission && f.visible == 1)) ok = false;
                 continue;
             }
-            // owner None / unknown: free only with explicit hidden permission,
-            // or as the passive half of a group we already own (except sign 0x19
-            // when navigation explicitly took it, handled by owner above).
-            if (f.permission && f.visible == 1) continue;
+            // owner None / unknown: free with explicit hidden permission, after
+            // our own confirmed cleanup of a released group, or as the passive
+            // half of a group we already own (except sign 0x19 when navigation
+            // explicitly took it, handled by owner above).
+            if ((f.permission || f.releaseConfirmed) && f.visible == 1) continue;
             if (anyOwn) {
                 // Passive halves (0x19, or hidden buffer not yet written) do not
                 // block an active own group. For distance require both halves.
@@ -308,10 +447,8 @@ void Core::identityChanged(bool initial) {
         if (!releases_[i].finished) { releases_[i].result=kClearLinkLost; releases_[i].finished=true; ++stats_.releaseLinkLost; }
     compactSize_ = proofPending_ = ownFrameOn_ = false;
     ++nativeGeneration_;
-    if (cfg_.nativeBars) {
-        measureInFlight_ = measureLate_ = false;
-        measureDue_ = cfg_.measureHandle != 0;
-    }
+    cancelMeasure();
+    if (cfg_.measureHandle && !haveSize_) beginMeasure();
 }
 
 bool Core::nativeReady() const {
@@ -502,9 +639,10 @@ void Core::refresh(const char* why, uint32_t now) {
     printf("[HudTerm] %s -> %s (%s)\n", statusName(status_), statusName(s), why);
     if (status_ == kReady) ++epoch_;          // what we drew may be gone or overdrawn: the driver redraws
     if (s != kReady) dropWork(now);
-    if (s == kReady && cfg_.measureHandle && !haveSize_) measureDue_ = true;   // ask the buffer size once we can send
+    if (s == kReady && cfg_.measureHandle && !haveSize_ && !measureListening_)
+        beginMeasure();                        // ask the buffer size once we can send
     if (status_ == kReady && s != kReady) {
-        measureInFlight_ = measureLate_ = false;   // a pending measure is dropped; re-ask later
+        cancelMeasure();                       // a pending measure is dropped; re-ask later
         if (barsHidden_ && s != kFailed) restoreDue_ = true;   // leaving ready with the strips hidden: give them back
     }
     status_ = s;
@@ -569,8 +707,8 @@ void Core::setHost(uint16_t host, uint32_t now) {
     dropWork(now);
     dropped_.clear();                          // answers from the old host are not ours to match
     haveSize_ = false;                         // a new host's buffer is measured afresh
-    measureInFlight_ = measureLate_ = false;
-    measureDue_ = cfg_.measureHandle != 0;      // also a ready-to-ready host change needs a fresh answer
+    cancelMeasure();
+    if (cfg_.measureHandle) beginMeasure();    // also a ready-to-ready host change needs a fresh answer
     refresh(why, now);
 }
 
@@ -582,7 +720,12 @@ void Core::reset(uint32_t now) {
 
 bool Core::callIsCleanup(const Call& c) const {
     const uint16_t h = c.handle();
-    if (!h || h > kMaxHandle || fields_[h].owner != kOwnerSpeedCam) return false;
+    if (!h || h > kMaxHandle) return false;
+    const FieldState& f = fields_[h];
+    // Cleanup must still be allowed after releaseOwnership() handed the group
+    // back, and after the ordinary write right was lost.
+    const bool released = f.owner == kOwnerNone && f.stage == kStageReleased;
+    if (f.owner != kOwnerSpeedCam && !released) return false;
     if (c.fkt == kSetVisibility && c.payload.size() >= 3) return c.payload[2] == 0;
     if (c.fkt == kTextareaSetText)
         return c.payload.size() == 5 && c.payload[2] == 0 && c.payload[3] == 0 && c.payload[4] == 0;
@@ -773,6 +916,7 @@ bool Core::merge(Batch& into, const Batch& b) {
 
 bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     if (native) *native = false;
+    lastNextWasMeasure_ = false;
     // A restore we owe (a frame-off, a detach, stop()) is the one batch that also goes out while the terminal is not
     // ready. It never displaces drawing or the buffer measurement, is never waited for, and a refused send is not a
     // failure (#346 review).
@@ -801,20 +945,38 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     // The one-shot buffer measurement goes first, ahead of any drawing and outside inFlight_: its answer is captured in
     // onAnswer, also a late one (tick() only notes the timeout), and no answer never fails the terminal. recent_.add so
     // the cluster's copy to the navigation is known as ours.
-    if (status_ == kReady && !restoring && !sendingRelease && cfg_.measureHandle && measureDue_ && !measureInFlight_) {
-        Call mc(kGetSize, getSize(cfg_.measureHandle));
-        if (buildCall(host_, mc, tag_, cfg_.handles, out)) {
-            out.inst = cfg_.instance;
-            ++tag_;
+    if (status_ == kReady && !restoring && !sendingRelease && cfg_.measureHandle &&
+        measureDue_ && !measureInFlight_ && !measureUnsent_) {
+        const int count = cfg_.measureForms ? 4 : 1;
+        if (measureForm_ < 0 || measureForm_ >= count) {
+            // Should not happen: an out-of-range index ends this session.
             measureDue_ = false;
-            measureInFlight_ = true;
-            proofPending_ = cfg_.nativeBars;
-            measureSentMs_ = now;
-            recent_.add(kGetSize, cfg_.measureHandle, now);
-            ++stats_.calls;
-            return true;
+            measureListening_ = false;
+            measureExhausted_ = false;
+            measureRefused_ = true;
+        } else {
+            const MeasureFormSpec spec = measureFormAt(cfg_.instance, cfg_.measureHandle, measureForm_);
+            Call mc(kGetSize, getSize(cfg_.measureHandle, spec.marked));
+            mc.txType = spec.txType;
+            if (buildCall(host_, mc, tag_, cfg_.handles, out)) {
+                out.inst = cfg_.instance;
+                measureTag_ = tag_;
+                ++tag_;
+                measureDue_ = false;
+                measureInFlight_ = true;
+                measureUnsent_ = true;
+                measureLate_ = false;
+                lastNextWasMeasure_ = true;
+                proofPending_ = cfg_.nativeBars;
+                measureSentMs_ = now;
+                recent_.add(kGetSize, cfg_.measureHandle, now);
+                ++stats_.calls;
+                return true;
+            }
+            note("build-failed inst=%u handle=0x%02X form=%s tx=%u",
+                 (unsigned)cfg_.instance, cfg_.measureHandle, spec.name, (unsigned)spec.txType);
+            nextMeasureForm(now, false, "build");   // cannot build (host or handle): keep the defaults
         }
-        measureDue_ = false;                   // cannot build (host or handle): keep the defaults
     }
     if (currentNative_ && !sendingRestore_ && !nativeReady()) {
         nextCall_ = current_.calls.size();
@@ -924,6 +1086,17 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
 }
 
 void Core::sendFailed(uint32_t now) {
+    if (lastNextWasMeasure_) {
+        lastNextWasMeasure_ = false;
+        const MeasureFormSpec spec = measureFormAt(cfg_.instance, cfg_.measureHandle, measureForm_);
+        measureUnsent_ = false;
+        measureInFlight_ = false;
+        measureLate_ = false;
+        note("send-failed inst=%u handle=0x%02X form=%s tx=%u",
+             (unsigned)cfg_.instance, cfg_.measureHandle, spec.name, (unsigned)spec.txType);
+        nextMeasureForm(now, false, "send-failed");
+        return;
+    }
     if (sendingRestore_) {                      // a restore the client refused: give up on it, never fail the terminal
         currentNative_ = false;
         sendingRestore_ = false;
@@ -1058,8 +1231,8 @@ void Core::onMessage(const most::View& m, uint32_t now) {
         observePeer(m.dst, now);
         const PeerRoute* dstRoute = findPeer(m.dst);
         const bool dstConfirmed = dstRoute && dstRoute->confirmed;
-        const bool measureCopy = dstConfirmed && (measureInFlight_ || proofPending_) && m.fkt == kGetSize &&
-                                 m.len >= 2 && rdBe16(m.data) == cfg_.measureHandle;
+        const bool measureCopy = dstConfirmed && (measureInFlight_ || measureExhausted_ || proofPending_) &&
+                                 m.fkt == kGetSize && m.len >= 2 && rdBe16(m.data) == cfg_.measureHandle;
         if (measureCopy) {
             if (h) noteField(h, kFieldCopy, 0, m.fkt, now);
             ++stats_.copies;
@@ -1698,13 +1871,56 @@ void Core::onIndirect(const most::View& m, uint32_t now) {
     ++stats_.indirects;
     if (h) noteField(h, kFieldIndirect, 0, m.fkt, now);
     foreign_.src = m.src; foreign_.dst = m.dst; foreign_.fkt = m.fkt; foreign_.handle = h;
-    if (group) {
-        const unsigned old = indirectBlocked_;
-        addIndirectEvent(group, h, h2, m.fkt, m.dst, false, now);
-        if ((indirectBlocked_ & ~old) != 0 || !(old & group))
-            printf("[6WB Fields] indirect block group=0x%02X fkt=%03X handle=0x%02X src=%04X->%04X\n",
-                   group, m.fkt, h, m.src, m.dst);
+    if (!group) return;
+    if (group & 32u) {
+        // The shared frame is not an exclusive group: a foreign answer for it
+        // must not block panel updates forever. Remember its obvious visibility
+        // so SpeedCam can draw inside a frame another app keeps open, or open
+        // its own once that app hides it.
+        if (m.fkt == kSetVisibility && m.len >= 3 && cfg_.navFrame > 0 && h == (uint16_t)cfg_.navFrame) {
+            const bool on = m.data[2] != 0;
+            clearUnknownBits(32u);
+            fields_[0x17].owner = on ? kOwnerFactoryNav : kOwnerNone;
+            fields_[0x17].visible = on ? 2 : 1;
+            fields_[0x17].stage = kStageAck;
+            fields_[0x17].permission = on ? 0 : 1;
+            fields_[0x17].preparingOwner = kPrepareNone;
+            fields_[0x17].preparing = 0;
+        }
+        return;
     }
+    const unsigned low = group & 0x1Fu;
+    if (!low) return;
+    if ((low & ownedMask_) && alertId_) {
+        // Priority ownership holds the warning for its whole lifetime. On real
+        // DSI transport another client's outgoing command is not delivered,
+        // only the host's answer to it; treat that as an overwrite of our field
+        // and redraw instead of blocking the owned group forever.
+        overwrites_ |= low;
+        if (h && h <= kMaxHandle) { fields_[h].conflict = 1; fields_[h].stage = kStageOverwrite; }
+        if (h2 && h2 <= kMaxHandle) { fields_[h2].conflict = 1; fields_[h2].stage = kStageOverwrite; }
+        bool cleared = false;
+        for (size_t i = 0; i < indirectEvents_.size(); ++i) {
+            IndirectEvent& ev = indirectEvents_[i];
+            if (!ev.active || !(ev.group & low)) continue;
+            ev.active = false;
+            deactivateCandidates(ev.id);
+            cleared = true;
+        }
+        if (indirectPersistentMask_ & low) { indirectPersistentMask_ &= ~low; cleared = true; }
+        if (cleared) recomputeIndirectMask();
+        bumpGroupEpoch(low);
+        return;
+    }
+    // Foreign evidence withdraws the passive free baseline for this group so a
+    // priority mode asks for a takeover instead of treating the field as shared.
+    baselineFree_ &= ~low;
+    shared_ &= ~low;
+    const unsigned old = indirectBlocked_;
+    addIndirectEvent(group, h, h2, m.fkt, m.dst, false, now);
+    if ((indirectBlocked_ & ~old) != 0 || !(old & group))
+        printf("[6WB Fields] indirect block group=0x%02X fkt=%03X handle=0x%02X src=%04X->%04X\n",
+               group, m.fkt, h, m.src, m.dst);
 }
 
 void Core::onCommand(const most::View& m, uint32_t now) {
@@ -1889,25 +2105,70 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
     }
     if (m.fkt == kGetSize && (m.op == most::kOpError ||
         (m.op == most::kOpErrorAck && m.len >= 2 && rdBe16(m.data) == cfg_.measureHandle))) proofPending_ = false;
-    bool sized = (m.op == most::kOpResultAck || m.op == most::kOpStatus) && (m.len == 6 || m.len == 7);
-    if (m.fkt == kGetSize && measureInFlight_ && (!sized || rdBe16(m.data) == cfg_.measureHandle)) {
-        // The extra request forms can succeed after another one is refused.
-        if (cfg_.instance == 2 && !sized) {
-            printf("[HudTerm] 82/02 ImageGetSize form refused; still listening\n");
+    const bool sized = (m.op == most::kOpResultAck || m.op == most::kOpStatus) &&
+                       (m.len == 6 || (m.len == 7 && m.data[2] == 1));
+    if (m.fkt == kGetSize && cfg_.measureHandle) {
+        const bool errorOp = m.op == most::kOpError || m.op == most::kOpErrorAck;
+        const bool resultOp = m.op == most::kOpResultAck || m.op == most::kOpStatus;
+        const bool hasHandle = m.op != most::kOpError && m.len >= 2;
+        const uint16_t mh = hasHandle ? rdBe16(m.data) : 0;
+        const bool ourHandle = hasHandle && mh == cfg_.measureHandle;
+        // next() counts the request as in flight; measureUnsent_ only tracks
+        // the short window before the send guard accepts the message.
+        const bool awaiting = measureInFlight_;
+        // A result for the measured handle while a measurement is listening,
+        // including a late one after all forms were tried.
+        if (measureListening_ && ourHandle && resultOp) {
+            int w = 0, h = 0;
+            if (sizeAnswerValues(m, cfg_.measureHandle, w, h)) {
+                if (w > 0 && h > 0) {
+                    const bool late = measureLate_ || measureExhausted_ || measureAnyTimeout_ ||
+                                      (measureInFlight_ && left(measureSentMs_, cfg_.copyMs, now) == 0);
+                    if (late)
+                        printf("[HudTerm] ImageGetSize answered late, after %u ms: %dx%d\n",
+                               (unsigned)(now - measureSentMs_), w, h);
+                    const MeasureFormSpec spec = measureFormAt(cfg_.instance, cfg_.measureHandle, measureForm_);
+                    note("answer inst=%u handle=0x%02X size=%dx%d len=%u late=%u form=%s tx=%u data=%s",
+                         (unsigned)cfg_.instance, cfg_.measureHandle, w, h, (unsigned)m.len,
+                         late ? 1u : 0u, spec.name, (unsigned)spec.txType,
+                         hexBytes(m.data, m.len).c_str());
+                    sizeW_ = w; sizeH_ = h; haveSize_ = true;
+                    cancelMeasure();
+                    recent_.addResponse(kGetSize, m.data, m.len, now);
+                    ++stats_.answers;
+                    return;
+                }
+                if (awaiting) {
+                    const MeasureFormSpec spec = measureFormAt(cfg_.instance, cfg_.measureHandle, measureForm_);
+                    note("refused-zero inst=%u handle=0x%02X form=%s tx=%u size=%dx%d data=%s",
+                         (unsigned)cfg_.instance, cfg_.measureHandle, spec.name, (unsigned)spec.txType, w, h,
+                         hexBytes(m.data, m.len).c_str());
+                    recent_.addResponse(kGetSize, m.data, m.len, now);
+                    ++stats_.answers;
+                    nextMeasureForm(now, true, "zero");
+                    return;
+                }
+            } else if (awaiting) {
+                const MeasureFormSpec spec = measureFormAt(cfg_.instance, cfg_.measureHandle, measureForm_);
+                note("refused-shape inst=%u handle=0x%02X form=%s tx=%u len=%u data=%s",
+                     (unsigned)cfg_.instance, cfg_.measureHandle, spec.name, (unsigned)spec.txType,
+                     (unsigned)m.len, hexBytes(m.data, m.len).c_str());
+                recent_.addResponse(kGetSize, m.data, m.len, now);
+                ++stats_.answers;
+                nextMeasureForm(now, true, "shape");
+                return;
+            }
+        }
+        if (errorOp && awaiting && (ourHandle || m.op == most::kOpError)) {
+            const MeasureFormSpec spec = measureFormAt(cfg_.instance, cfg_.measureHandle, measureForm_);
+            note("refused inst=%u handle=0x%02X form=%s tx=%u op=%s len=%u data=%s",
+                 (unsigned)cfg_.instance, cfg_.measureHandle, spec.name, (unsigned)spec.txType,
+                 most::opName(m.op), (unsigned)m.len, hexBytes(m.data, m.len).c_str());
+            recent_.addResponse(kGetSize, m.data, m.len, now);
+            ++stats_.answers;
+            nextMeasureForm(now, true, "error");
             return;
         }
-        // The buffer measurement, outside inFlight_ (a size for another handle is not it: matched below, a stray).
-        if (sized) {
-            const uint8_t* a = m.data + (m.len == 7 ? 3 : 2);
-            int w = (a[0] << 8) | a[1], h = (a[2] << 8) | a[3];
-            if (w > 0 && h > 0) { sizeW_ = w; sizeH_ = h; haveSize_ = true; }
-            if (measureLate_)
-                printf("[HudTerm] ImageGetSize answered late, after %u ms: %dx%d\n", (unsigned)(now - measureSentMs_), w, h);
-        }
-        measureInFlight_ = measureLate_ = false;
-        recent_.addResponse(kGetSize, m.data, m.len, now);
-        ++stats_.answers;
-        return;
     }
     if (query && !error) {
         // IsVisible/GetSize queries never confirm a field write or change navigation state.
@@ -1981,12 +2242,16 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
         for (size_t i = 0; i < inFlight_.size() && !shortAmbiguous; ++i) {
             const InFlight& f = inFlight_[i];
             if (f.fkt != m.fkt || f.handle != h) continue;
+            if (isShortTextAck(m.fkt, f.payload, m.data, m.len)) continue;
+            if (m.fkt == kAddBitmap && isBitmapAck(f.raw, m.data, m.len)) continue;
             if (f.payload.size() > observed.size() &&
                 std::equal(observed.begin(), observed.end(), f.payload.begin())) shortAmbiguous = true;
         }
         for (size_t i = 0; i < dropped_.size() && !shortAmbiguous; ++i) {
             const InFlight& f = dropped_[i];
             if (f.fkt != m.fkt || f.handle != h) continue;
+            if (isShortTextAck(m.fkt, f.payload, m.data, m.len)) continue;
+            if (m.fkt == kAddBitmap && isBitmapAck(f.raw, m.data, m.len)) continue;
             if (f.payload.size() > observed.size() &&
                 std::equal(observed.begin(), observed.end(), f.payload.begin())) shortAmbiguous = true;
         }
@@ -2017,25 +2282,44 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
         return;
     }
     if (count > 1) {
-        // Duplicate identical operations in flight: no reply can identify one of them.
-        std::vector<size_t> victims;
-        for (size_t i = 0; i < inFlight_.size(); ++i)
-            if (inFlight_[i].fkt == m.fkt && (error ? (!byHandle || inFlight_[i].handle == h) : responseMatches(inFlight_[i], m)))
-                victims.push_back(i);
-        for (size_t v = victims.size(); v > 0; --v) {
-            InFlight f = inFlight_[victims[v - 1]];
-            inFlight_.erase(inFlight_.begin() + victims[v - 1]);
-            addAmbiguousKey(f.fkt, f.handle, f.handle2, f.group, f.payload, false, now);
-            failUpdateCall(f, kGroupResultAmbiguous, now);
-            revertProvisional(f, true);
-            if (f.handle && f.handle <= kMaxHandle && fields_[f.handle].owner == kOwnerSpeedCam)
-                fields_[f.handle].stage = kStageRefused;
-            if (f.releaseSerial) markReleaseCall(f.releaseSerial, f.fkt, f.handle, 2, now);
-            if (f.group) skipGroupCalls(f.group, now, f.updateId, f.releaseSerial);
+        // Identical idempotent calls (for example the same ImageSetFillColor
+        // repeated within one vector icon) are answered by identical echoes;
+        // match them in FIFO order instead of treating them as ambiguous.
+        // Distinct operations sharing fkt+handle remain ambiguous.
+        bool identical = !error && match < inFlight_.size();
+        if (identical) {
+            const InFlight& first = inFlight_[match];
+            for (size_t i = 0; i < inFlight_.size(); ++i) {
+                const InFlight& f = inFlight_[i];
+                if (!responseMatches(f, m)) continue;
+                if (f.fkt != first.fkt || f.handle != first.handle || f.raw != first.raw) {
+                    identical = false;
+                    break;
+                }
+            }
         }
-        ++stats_.ambiguous;
-        finishIfDone(now);
-        return;
+        if (!identical) {
+            // Duplicate distinct operations in flight: no reply can identify one of them.
+            std::vector<size_t> victims;
+            for (size_t i = 0; i < inFlight_.size(); ++i)
+                if (inFlight_[i].fkt == m.fkt && (error ? (!byHandle || inFlight_[i].handle == h) : responseMatches(inFlight_[i], m)))
+                    victims.push_back(i);
+            for (size_t v = victims.size(); v > 0; --v) {
+                InFlight f = inFlight_[victims[v - 1]];
+                inFlight_.erase(inFlight_.begin() + victims[v - 1]);
+                addAmbiguousKey(f.fkt, f.handle, f.handle2, f.group, f.payload, false, now);
+                failUpdateCall(f, kGroupResultAmbiguous, now);
+                revertProvisional(f, true);
+                if (f.handle && f.handle <= kMaxHandle && fields_[f.handle].owner == kOwnerSpeedCam)
+                    fields_[f.handle].stage = kStageRefused;
+                if (f.releaseSerial) markReleaseCall(f.releaseSerial, f.fkt, f.handle, 2, now);
+                if (f.group) skipGroupCalls(f.group, now, f.updateId, f.releaseSerial);
+            }
+            ++stats_.ambiguous;
+            finishIfDone(now);
+            return;
+        }
+        // Keep `match` (the oldest identical call) and handle one answer below.
     }
     bool matched = match < inFlight_.size();
     InFlight fi;
@@ -2216,8 +2500,7 @@ bool Core::responseMatches(const InFlight& f, const most::View& m) const {
     if (m.op != most::kOpResultAck && m.op != most::kOpStatus) return false;
     if (m.len < 2 || rdBe16(m.data) != f.handle) return false;
     if (f.fkt == kSwitchVisibility && f.handle2 && m.len >= 4 && rdBe16(m.data + 2) != f.handle2) return false;
-    if (m.len != f.payload.size()) return false;
-    return m.len == 0 || memcmp(m.data, &f.payload[0], m.len) == 0;
+    return responsePayloadMatches(f.fkt, f.raw, f.payload, m.data, m.len);
 }
 
 void Core::addAmbiguousKey(uint16_t fkt, uint16_t handle, uint16_t handle2, uint8_t group,
@@ -2389,6 +2672,24 @@ unsigned Core::takeover(unsigned mask, uint32_t now) {
         }
     }
     recomputeForeignPreparing();
+    // A successful takeover lifts the soft indirect blocks for its groups.
+    bool indirectCleared = false;
+    for (size_t i = 0; i < indirectEvents_.size(); ++i) {
+        IndirectEvent& ev = indirectEvents_[i];
+        if (!ev.active || !(ev.group & granted)) continue;
+        ev.active = false;
+        deactivateCandidates(ev.id);
+        indirectCleared = true;
+    }
+    if (indirectPersistentMask_ & granted) {
+        indirectPersistentMask_ &= ~granted;
+        indirectCleared = true;
+    }
+    if (indirectCleared) {
+        recomputeIndirectMask();
+        for (int i = 0; i < 5; ++i)
+            if (granted & (1u << i) && !(ownedMask_ & (1u << i))) ++groupEpoch_[i];
+    }
     if (granted & 0x1Fu) cancelGroupUpdates(granted & 0x1Fu, kGroupResultCancelled, now, true);
     refresh("SpeedCam priority takeover", now);
     printf("[6WB Fields] takeover mask=%X granted=%X owned=%X\n", mask, granted, ownedMask_);
@@ -2414,11 +2715,12 @@ void Core::releaseOwnership(unsigned mask, uint32_t now) {
         const unsigned g = elementBitForHandle(h) & 0x1Fu;
         if (!(g & rel)) continue;
         if (fields_[h].owner == kOwnerSpeedCam) {
+            const bool confirmedHidden = fields_[h].visible == 1 && fields_[h].releaseConfirmed != 0;
             fields_[h].owner = kOwnerNone;
             fields_[h].stage = kStageReleased;
             fields_[h].preparing = 0;
             fields_[h].preparingOwner = kPrepareNone;
-            fields_[h].releaseConfirmed = 0;
+            fields_[h].releaseConfirmed = confirmedHidden ? 1 : 0;
         }
         fields_[h].conflict = 0;
     }
@@ -2625,8 +2927,31 @@ void Core::finishRelease(ReleaseRec& r, uint32_t now, bool timeout) {
     else if (anyRef) { r.result = kClearRefused; ++stats_.releaseRefused; }
     else if (anyAck) { r.result = kClearAck; ++stats_.releaseAck; }
     else { r.result = kClearQueueEmpty; }
+    if (r.result == kClearAck) markReleasedHidden(r.mask);
     printf("[6WB Fields] clear serial=%u gen=%u result=%s ambiguous=%u elapsed=%u\n",
            r.serial, r.generation, clearResultName((ClearResult)r.result), r.ambiguous, now - r.startMs);
+}
+
+void Core::markReleasedHidden(unsigned groupMask) {
+    static const uint16_t pairs[5][2] = {
+        {0x18,0x19}, {0x1a,0x1a}, {0x1b,0x1c}, {0x1f,0x20}, {0x23,0x24}
+    };
+    for (unsigned i = 0; i < 5; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(groupMask & bit)) continue;
+        for (unsigned k = 0; k < 2; ++k) {
+            const uint16_t h = pairs[i][k];
+            if (k == 1 && h == pairs[i][0]) break;
+            if (h > kMaxHandle) continue;
+            FieldState& f = fields_[h];
+            if (f.owner != kOwnerNone && f.owner != kOwnerSpeedCam) continue;
+            f.visible = 1;
+            f.releaseConfirmed = 1;
+            f.preparing = 0;
+            f.preparingOwner = kPrepareNone;
+            f.conflict = 0;
+        }
+    }
 }
 
 void Core::markReleaseCall(uint32_t serial, uint16_t fkt, uint16_t handle, uint8_t outcome, uint32_t now) {
@@ -2679,8 +3004,13 @@ uint32_t Core::submitRelease(unsigned mask, const Batch& b, uint32_t now) {
             own = false;
         } else {
             const unsigned g = elementBitForHandle(h) & 0x1Fu;
+            const FieldState& f = fields_[h];
+            const bool releasedCleanup = f.owner == kOwnerNone && f.stage == kStageReleased &&
+                ((src.fkt == kSetVisibility && src.payload.size() >= 3 && src.payload[2] == 0) ||
+                 (src.fkt == kTextareaSetText && src.payload.size() == 5 &&
+                  src.payload[2] == 0 && src.payload[3] == 0 && src.payload[4] == 0));
             if (g & (indirectBlocked_ | foreignPreparingMask_ | unknownMask_)) own = false;
-            else if (fields_[h].owner != kOwnerSpeedCam) own = false;
+            else if (f.owner != kOwnerSpeedCam && !releasedCleanup) own = false;
             else if (ambiguousKeyMatches(src.fkt, h, responsePayload(src.fkt, src.payload))) own = false;
         }
         if (own && src.fkt == kSwitchVisibility && h2) {
@@ -2820,6 +3150,35 @@ void Core::cancelReleases(uint32_t now) {
 }
 
 bool Core::sendAllowed(const most::Msg& actual, uint32_t now) {
+    if (measureUnsent_ && actual.fkt == kGetSize && actual.hdrTag == measureTag_ && actual.inst == cfg_.instance) {
+        const MeasureFormSpec spec = measureFormAt(cfg_.instance, cfg_.measureHandle, measureForm_);
+        const std::vector<uint8_t> expected = getSize(cfg_.measureHandle, spec.marked);
+        const std::vector<uint8_t> actualData(actual.data.begin(), actual.data.end());
+        const bool ok = status_ == kReady && actual.fblock == kFBlock && actual.dst == host_ &&
+                        actual.txType == spec.txType && actualData == expected;
+        if (ok) {
+            measureUnsent_ = false;
+            measureSentMs_ = now;
+            note("tx inst=%u handle=0x%02X form=%s tx=%u attempt=%d/%d",
+                 (unsigned)cfg_.instance, cfg_.measureHandle, spec.name, (unsigned)spec.txType,
+                 measureForm_ + 1, cfg_.measureForms ? 4 : 1);
+            return true;
+        }
+        // The guard is the last point before the wire. If the terminal left
+        // ready, retry this same form when it is ready again; otherwise the
+        // form cannot go out and the next one is tried.
+        measureUnsent_ = false;
+        measureInFlight_ = false;
+        measureLate_ = false;
+        if (status_ != kReady) {
+            measureDue_ = true;
+        } else {
+            note("not-sent inst=%u handle=0x%02X form=%s tx=%u",
+                 (unsigned)cfg_.instance, cfg_.measureHandle, spec.name, (unsigned)spec.txType);
+            nextMeasureForm(now, false, "guard");
+        }
+        return false;
+    }
     size_t idx = inFlight_.size();
     for (size_t i = 0; i < inFlight_.size(); ++i)
         if (inFlight_[i].testTag == actual.hdrTag && inFlight_[i].fkt == actual.fkt) { idx = i; break; }
@@ -2965,8 +3324,7 @@ void Core::guidanceMoved(const most::View& m) {
     ++nativeGeneration_;
     movedTo_.assign(m.data, m.data + m.len);
     haveMovedTo_ = true;
-    measureInFlight_ = measureLate_ = false;
-    measureDue_ = true;
+    beginMeasure();
     ++stats_.remeasures;
     if (cfg_.traceProjection)
         printf("[HudTerm] 82/%02X guidance moved (52/00 CFF), size query scheduled\n", cfg_.instance);
@@ -2990,12 +3348,18 @@ bool Core::claim(uint32_t now) {
 }
 
 void Core::tick(uint32_t now) {
-    // No answer to ImageGetSize in time. A cold cluster answers it later (after an iDrive restart, #264), so keep
-    // listening and take it then; meanwhile the defaults stand. Never a failure, never asked again.
+    // No answer to this ImageGetSize form in time. Try the next form (6WB
+    // may only answer one), and after the last one keep listening for a late
+    // answer (a cold cluster answers after an iDrive restart, #264); the
+    // defaults stand meanwhile. Never a failure.
     if (measureInFlight_ && !measureLate_ && left(measureSentMs_, cfg_.copyMs, now) == 0) {
         measureLate_ = true;
-        printf("[HudTerm] no answer to ImageGetSize in %u ms: still listening, the defaults meanwhile\n",
-               (unsigned)cfg_.copyMs);
+        const MeasureFormSpec spec = measureFormAt(cfg_.instance, cfg_.measureHandle, measureForm_);
+        printf("[HudTerm] no answer to ImageGetSize (form %s tx %u) in %u ms: next form, still listening\n",
+               spec.name, (unsigned)spec.txType, (unsigned)cfg_.copyMs);
+        note("timeout inst=%u handle=0x%02X form=%s tx=%u waited=%ums",
+             (unsigned)cfg_.instance, cfg_.measureHandle, spec.name, (unsigned)spec.txType, (unsigned)cfg_.copyMs);
+        nextMeasureForm(now, false, "timeout");
     }
     // Group backoff and confirmation timers (ModePriority).
     for (int i = 0; i < 5; ++i) {
@@ -3119,6 +3483,10 @@ uint32_t Core::msUntilDeadline(uint32_t now) const {
         uint32_t t = left(inFlight_[0].sentMs, replyLimit(inFlight_[0]), now);
         if (t < d) d = t;
     }
+    if (cfg_.measureHandle && measureInFlight_ && !measureLate_) {
+        uint32_t t = left(measureSentMs_, cfg_.copyMs, now);
+        if (t < d) d = t;
+    }
     if (navActive_ && !routeOn_) {
         uint32_t t = left(lastNavMs_, cfg_.navQuietMs, now);
         if (t < d) d = t;
@@ -3163,6 +3531,20 @@ bool HudTerminal::attach(most::Client& c, bool sending) {
     return c.addRoute(kFBlock, instance_, most::kAny, most::kAny, &HudTerminal::msgTramp, this) &&
            (instance_ != kInst || c.addRoute(kGuidanceFBlock, kGuidanceInst, kGuidanceMovedFkt, most::kAny, &HudTerminal::movedTramp, this)) &&
            c.addLinkListener(&HudTerminal::linkTramp, this) && c.addRegistryListener(&HudTerminal::regTramp, this);
+}
+
+bool HudTerminal::reconfigure(const Config& cfg) {
+    if (cfg.instance != instance_) return false;
+    uint16_t self = 0, host = 0;
+    pthread_mutex_lock(&lock_);
+    if (client_ && client_->state() == most::kUp) self = client_->selfAddress();
+    host = terminalHost(lastReg_, instance_);
+    core_ = Core(cfg);
+    core_.setLink(self != 0, self, nowMs());
+    core_.setHost(host, nowMs());
+    wake();
+    pthread_mutex_unlock(&lock_);
+    return true;
 }
 
 void HudTerminal::setSender(SendFn fn, void* user) {
@@ -3261,6 +3643,20 @@ bool HudTerminal::measuredSize(int& w, int& h) const {
     bool ok = core_.measuredSize(w, h);
     pthread_mutex_unlock(&lock_);
     return ok;
+}
+
+bool HudTerminal::measureRefused() const {
+    pthread_mutex_lock(&lock_);
+    bool r = core_.measureRefused();
+    pthread_mutex_unlock(&lock_);
+    return r;
+}
+
+bool HudTerminal::measureExhausted() const {
+    pthread_mutex_lock(&lock_);
+    bool r = core_.measureExhausted();
+    pthread_mutex_unlock(&lock_);
+    return r;
 }
 
 uint32_t HudTerminal::textRefusals(uint16_t* lastHandle) const {
@@ -3364,6 +3760,7 @@ void HudTerminal::onLink(bool up, uint16_t self) {
 void HudTerminal::onRegistry(const std::vector<most::RegistryEntry>& reg) {
     uint16_t host = terminalHost(reg, instance_);
     pthread_mutex_lock(&lock_);
+    lastReg_ = reg;
     if (instance_ != kInst && core_.host() != host)
         printf("[HudTerm] 82/%02X registry host=%04X\n", instance_, host);
     core_.setHost(host, nowMs());

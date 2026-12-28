@@ -8,10 +8,12 @@ namespace display {
 // appended so all existing setting indices stay compatible.
 enum { Mode, SignOff, TypeOff, CameraOff, ScaleOff, OnlyOver, Overlay, Everywhere,
        SpeedOff, BarOff, Bottom, Size, Opacity, Limit, Speed, Distance, Type, DistanceOff,
-       TypeScroll, Count };
+       TypeScroll, ClusterType, ProjectionProfile, Count };
+enum { ClusterAuto=0, Cluster6WB=1, Cluster6WA=2, ClusterOff=3 };
+enum { ProjectionAuto=0, ProjectionF20F30=1, ProjectionF10F15=2, ProjectionOff=3 };
 // Limit/Speed/Distance/Type are retained only so existing SCD3 files keep their
 // field layout; the in-app test pages and their controls were removed.
-static const unsigned sizes[Count]={3,2,2,2,2,2,2,2,2,2,2,3,3,4,4,4,5,2,2};
+static const unsigned sizes[Count]={3,2,2,2,2,2,2,2,2,2,2,3,3,4,4,4,5,2,2,4,4};
 static const unsigned oldSizes[17]={2,2,2,2,2,2,2,2,2,2,2,3,3,4,4,4,5};
 static const char file[]="/var/opt/SpeedCam/display";
 struct Settings {
@@ -23,6 +25,8 @@ struct Settings {
         v[Overlay]=1;       // warnings are expected on the central display after installation
         v[Everywhere]=1;    // show approach warnings outside the SpeedCam screen too
         v[TypeScroll]=1;    // scroll long camera type names on 6WB by default
+        v[ClusterType]=ClusterAuto;
+        v[ProjectionProfile]=ProjectionOff;
     }
     static void convertOld(const unsigned* old,Settings& tmp,bool legacy) {
         tmp.defaults();
@@ -54,17 +58,26 @@ struct Settings {
             for(int i=0;i<17;i++) if(fscanf(f,"%u",&oldv[i])!=1 || oldv[i]>=oldSizes[i]) ok=false;
             if(ok) convertOld(oldv,tmp,legacy);
         } else {
-            // SCD3 started with 18 fields; TypeScroll was appended so old files
-            // keep their settings and get the default scrolling enabled.
+            // SCD3 started with 18 fields; TypeScroll, ClusterType and
+            // ProjectionProfile were appended so old files keep their settings
+            // and get defaults for missing trailing fields.
             const int oldCount = DistanceOff + 1;
             for(int i=0;i<oldCount;i++) if(fscanf(f,"%u",&tmp.v[i])!=1 || tmp.v[i]>=sizes[i]) ok=false;
             if(ok) {
-                unsigned extra = 0;
-                const int got = fscanf(f,"%u",&extra);
-                if(got == 1) {
-                    if(extra >= sizes[TypeScroll]) ok=false;
-                    else tmp.v[TypeScroll] = extra;
-                } else if(got != EOF) ok=false;
+                for(int i=oldCount;i<Count;i++) {
+                    unsigned extra = 0;
+                    const int got = fscanf(f,"%u",&extra);
+                    if(got == 1) {
+                        if(extra >= sizes[i]) { ok=false; break; }
+                        tmp.v[i] = extra;
+                    } else if(got == EOF) break;
+                    else { ok=false; break; }
+                }
+                if(ok) {
+                    // No trailing tokens are allowed after the last supported field.
+                    char tail[8] = {0};
+                    if(fscanf(f,"%7s",tail) == 1) ok=false;
+                }
             }
         }
         fclose(f);
@@ -96,7 +109,7 @@ struct Settings {
             if(rename(temp,target)==0) saved=true;
             else remove(temp);
         }
-        *this=tmp;
+        if(saved) *this=tmp;
         return saved;
     }
     bool set(unsigned i,unsigned value) {

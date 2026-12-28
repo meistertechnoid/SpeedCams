@@ -154,7 +154,12 @@ inline std::vector<uint8_t> setBarValue(uint16_t h, uint8_t value) {
     p.push_back(0x02);
     return p;
 }
-inline std::vector<uint8_t> getSize(uint16_t h) { std::vector<uint8_t> p; putBe16(p, h); return p; }
+inline std::vector<uint8_t> getSize(uint16_t h, bool marked = false) {
+    std::vector<uint8_t> p;
+    putBe16(p, h);
+    if (marked) p.push_back(1);   // 6WB/F31 form: [handle][01]
+    return p;
+}
 inline std::vector<uint8_t> setFillColor(uint16_t h, uint8_t colour) { return handleAnd(h, colour); }
 inline std::vector<uint8_t> setLineColor(uint16_t h, uint8_t colour) { return handleAnd(h, colour); }
 inline std::vector<uint8_t> setLineWidth(uint16_t h, uint8_t width) { return handleAnd(h, width); }
@@ -362,14 +367,15 @@ struct Call {
     std::vector<uint8_t> payload;
     bool afterReplies;
     bool allowTimeout;       // an optional media label or bitmap call can be skipped if the HUD ignores it
+    uint8_t txType;          // MOST transmission type (0 by default; 4 for the 6WB HUD's size question)
     // Logical group mask and generation captured when the call is queued (0 for legacy/generic calls).
     uint8_t group;
     uint32_t groupEpoch;
     uint32_t alertId;
     uint32_t updateId;
-    Call() : fkt(0), afterReplies(false), allowTimeout(false), group(0), groupEpoch(0), alertId(0), updateId(0) {}
+    Call() : fkt(0), afterReplies(false), allowTimeout(false), txType(0), group(0), groupEpoch(0), alertId(0), updateId(0) {}
     Call(uint16_t f, const std::vector<uint8_t>& p, bool barrier = false, bool optional = false)
-        : fkt(f), payload(p), afterReplies(barrier), allowTimeout(optional), group(0), groupEpoch(0), alertId(0), updateId(0) {}
+        : fkt(f), payload(p), afterReplies(barrier), allowTimeout(optional), txType(0), group(0), groupEpoch(0), alertId(0), updateId(0) {}
     uint16_t handle() const { return payload.size() >= 2 ? rdBe16(&payload[0]) : 0; }
     uint16_t handle2() const { return fkt == kSwitchVisibility && payload.size() >= 4 ? rdBe16(&payload[2]) : 0; }
 };
@@ -386,7 +392,7 @@ inline bool callOk(const Call& c, const HandleSet& allowed) {
 // False, with out untouched, when a limit is broken.
 inline bool buildCall(uint16_t host, const Call& c, uint32_t tag, const HandleSet& allowed, most::Msg& out) {
     if (!isRingNode(host) || !callOk(c, allowed)) return false;
-    out.txType = 0;
+    out.txType = c.txType;
     out.varTag = 1;
     out.varVal = 0;
     out.dst = host;
@@ -479,6 +485,26 @@ inline std::vector<uint8_t> responsePayload(uint16_t fkt, const std::vector<uint
     return out;
 }
 
+// Some firmware revisions answer a text write with only the handle and the
+// encoding byte ([handle][00]), without echoing the characters. For C05 the
+// answer is the four-byte [handle][bitmapId][segment][01] acknowledgement.
+// Both are valid, unambiguous completions of our own call.
+inline bool isShortTextAck(uint16_t fkt, const std::vector<uint8_t>& normalizedCall,
+                           const uint8_t* data, size_t len) {
+    return fkt == kTextareaSetText && data && len == 3 && normalizedCall.size() >= 3 &&
+           data[2] == normalizedCall[2];
+}
+inline bool isBitmapAck(const std::vector<uint8_t>& rawCall, const uint8_t* data, size_t len) {
+    return data && len == 4 && rawCall.size() >= 10 && data[2] == rawCall[9] && data[3] == 1;
+}
+inline bool responsePayloadMatches(uint16_t fkt, const std::vector<uint8_t>& rawCall,
+                                   const std::vector<uint8_t>& normalized, const uint8_t* data, size_t len) {
+    if (!data || len < 2) return false;
+    if (fkt == kAddBitmap && isBitmapAck(rawCall, data, len)) return true;
+    if (fkt == kTextareaSetText && isShortTextAck(fkt, normalized, data, len)) return true;
+    return len == normalized.size() && (len == 0 || memcmp(data, &normalized[0], len) == 0);
+}
+
 // ---- the cluster's copies of our answers ----
 
 // The cluster answers each of our calls twice: to us, and with the same function and handle to the factory
@@ -529,7 +555,7 @@ public:
         for (int i = 0; i < kSlots; ++i) {
             const Entry& e = entries_[i];
             if (!e.used || e.fkt != fkt || e.handle != h || now - e.t > windowMs_) continue;
-            if (e.hasPayload && (e.payload.size() != len || (len && memcmp(&e.payload[0], data, len) != 0))) continue;
+            if (e.hasPayload && !responsePayloadMatches(fkt, e.payload, e.payload, data, len)) continue;
             if (!found || (int32_t)(e.t - out.stamp) >= 0) {
                 out.opId = e.id; out.stamp = e.t; out.direct = e.direct; found = true;
             }
@@ -554,7 +580,7 @@ public:
         for (int i = 0; i < kSlots; ++i) {
             Entry& e = entries_[i];
             if (!e.used || e.fkt != fkt || e.handle != h) continue;
-            if (e.hasPayload && (e.payload.size() != len || (len && memcmp(&e.payload[0], data, len) != 0))) continue;
+            if (e.hasPayload && !responsePayloadMatches(fkt, e.payload, e.payload, data, len)) continue;
             if (best < 0 || (int32_t)(e.t - entries_[best].t) >= 0) best = i;
         }
         if (best < 0) return false;

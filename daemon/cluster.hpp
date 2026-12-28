@@ -270,6 +270,9 @@ class ClusterT {
 public:
     PortT port;
 private:
+    PortT* extPort;
+    PortT& portRef() { return extPort ? *extPort : port; }
+    const PortT& portRef() const { return extPort ? *extPort : port; }
     Panel panel;
     Panel confirmedPanel;
     unsigned epoch;
@@ -309,25 +312,25 @@ private:
                ((f.preparingOwner&3u)<<12)|((f.indirectBlocked&1u)<<14);
     }
     void snapshotFields() {
-        const FieldState sign=port.fieldState(0x18);
-        diagState.field[0]=packField(sign.role||sign.owner||sign.visible?sign:port.fieldState(0x19));
-        diagState.field[1]=packField(port.fieldState(0x1a));
-        const FieldState d1=port.fieldState(0x1b);
-        diagState.field[2]=packField(d1.role||d1.owner||d1.visible?d1:port.fieldState(0x1c));
-        const FieldState i1=port.fieldState(0x1f), i2=port.fieldState(0x20);
+        const FieldState sign=portRef().fieldState(0x18);
+        diagState.field[0]=packField(sign.role||sign.owner||sign.visible?sign:portRef().fieldState(0x19));
+        diagState.field[1]=packField(portRef().fieldState(0x1a));
+        const FieldState d1=portRef().fieldState(0x1b);
+        diagState.field[2]=packField(d1.role||d1.owner||d1.visible?d1:portRef().fieldState(0x1c));
+        const FieldState i1=portRef().fieldState(0x1f), i2=portRef().fieldState(0x20);
         FieldState icon=i1;
         if((i2.owner==kOwnerSpeedCam || i2.preparing || i2.visible==2) &&
            !(i1.owner==kOwnerSpeedCam && i1.visible==2)) icon=i2;
         diagState.field[3]=packField(icon);
-        const FieldState s1=port.fieldState(0x23), s2=port.fieldState(0x24);
+        const FieldState s1=portRef().fieldState(0x23), s2=portRef().fieldState(0x24);
         FieldState scale=s1;
         if((s2.owner==kOwnerSpeedCam || s2.preparing || s2.visible==2) &&
            !(s1.owner==kOwnerSpeedCam && s1.visible==2)) scale=s2;
         diagState.field[4]=packField(scale);
-        diagState.field[5]=packField(port.fieldState(0x17));
+        diagState.field[5]=packField(portRef().fieldState(0x17));
     }
     void fillStats() {
-        TerminalStats st=port.stats();
+        TerminalStats st=portRef().stats();
         diagState.batchesDone=st.batchesDone;
         diagState.batchesDropped=st.batchesDropped;
         diagState.calls=st.calls;
@@ -361,7 +364,7 @@ private:
             for (unsigned k=0;k<2;k++) {
                 const uint16_t h=pair[idx][k];
                 if (k==1 && h==pair[idx][0]) break;
-                if (port.fieldState(h).owner==kOwnerSpeedCam) own=true;
+                if (portRef().fieldState(h).owner==kOwnerSpeedCam) own=true;
             }
             if (own) m|=bit;
         }
@@ -394,7 +397,7 @@ private:
         for (size_t i = tasks.size(); i > 0; --i) {
             ReleaseTask t = tasks[i-1];
             uint8_t result = kClearNone; uint32_t amb = 0;
-            bool done = port.releaseResult(t.serial, result, amb);
+            bool done = portRef().releaseResult(t.serial, result, amb);
             if (!done) continue;
             if (result != kClearQueueEmpty && result != kClearAck)
                 scdiag::log("6WB clear group=0x%02X serial=%u result=%s ambiguous=%u",
@@ -418,11 +421,11 @@ private:
         int idx=0; for (unsigned i=0;i<5;i++) if ((1u<<i)==group) idx=(int)i;
         (void)a;
         if (group==ElemSign) {
-            if (panel.sign || port.fieldState(0x18).owner==kOwnerSpeedCam) {
+            if (panel.sign || portRef().fieldState(0x18).owner==kOwnerSpeedCam) {
                 visible(b,0x18,false); have=true;
             }
         } else if (group==ElemType) {
-            const FieldState f=port.fieldState(0x1a);
+            const FieldState f=portRef().fieldState(0x1a);
             if (!panel.typeText.text.empty() || panel.typeText.shown || f.owner==kOwnerSpeedCam) {
                 if (!panel.typeText.text.empty() || f.owner==kOwnerSpeedCam)
                     b.add(kTextareaSetText,setText(0x1a,""));
@@ -433,7 +436,7 @@ private:
         } else if (group==ElemDistance) {
             for (unsigned k=0;k<2;k++) {
                 const uint16_t h=pair[idx][k];
-                const FieldState f=port.fieldState(h);
+                const FieldState f=portRef().fieldState(h);
                 const bool cached = h==0x1b ? (!panel.distanceText.text.empty()||panel.distanceText.shown)
                                             : (!panel.unitText.text.empty()||panel.unitText.shown);
                 if (cached || f.owner==kOwnerSpeedCam) {
@@ -448,7 +451,7 @@ private:
         } else if (group==ElemIcon) {
             for (unsigned k=0;k<2;k++) {
                 const uint16_t h=pair[idx][k];
-                const FieldState f=port.fieldState(h);
+                const FieldState f=portRef().fieldState(h);
                 if (panel.icon==h || f.owner==kOwnerSpeedCam) {
                     visible(b,h,false); have=true;
                 }
@@ -456,7 +459,7 @@ private:
         } else if (group==ElemScale) {
             for (unsigned k=0;k<2;k++) {
                 const uint16_t h=pair[idx][k];
-                const FieldState f=port.fieldState(h);
+                const FieldState f=portRef().fieldState(h);
                 if (panel.bars==h || f.owner==kOwnerSpeedCam) {
                     visible(b,h,false); have=true;
                 }
@@ -483,7 +486,7 @@ private:
             if ((releaseAttempted & bit) || taskActive(bit)) continue;
             bool any=false;
             Batch b=buildClear(bit,a,&any);
-            const uint32_t serial=port.submitRelease(bit,b,now);
+            const uint32_t serial=portRef().submitRelease(bit,b,now);
             releaseAttempted |= bit;
             tasks.push_back(ReleaseTask());
             tasks.back().serial=serial;
@@ -520,16 +523,32 @@ private:
         return req;
     }
 public:
-    explicit ClusterT(const Config &cfg = config())
-        : port(cfg), epoch(0), previous(-1), started(false), frameRequested(false),
+    explicit ClusterT(const Config &cfg = config(), PortT* external = 0)
+        : port(cfg), extPort(external), epoch(0), previous(-1), started(false), frameRequested(false),
           frameConfirmed(false), lastNavMsgs(0), haveStats(false), lastBatchesDone(0), lastCalls(0),
           lastAnswers(0), lastErrors(0), lastTimeouts(0), lastRefused(0), lastDropped(0),
           lastOverwriteLogMs(0), lastOverwriteMask(0), lastConnectionEpoch(0), lastAlertId(0),
           lastMode(-1), releaseAttempted(0), nextUpdateId(0), lastEventSeq(0) {
         for (int i=0;i<5;i++) { lastGroupEpoch[i]=0; haveGroupEpoch[i]=false; }
     }
-    bool attach(nbt::most::Client &c) { return port.attach(c); }
-    void start() { started=port.start(); scdiag::log("6WB thread=%d",started); }
+    bool attach(nbt::most::Client &c) { return extPort ? true : port.attach(c); }
+    void start() {
+        if (extPort) { started=true; scdiag::log("6WB external port"); return; }
+        started=port.start(); scdiag::log("6WB thread=%d",started);
+    }
+    // Reset the drawing cache when the shared transport is handed back to 6WB.
+    void resetExternal() {
+        panel=Panel(); confirmedPanel=Panel();
+        epoch=0; previous=-1; frameRequested=false; frameConfirmed=false; lastNavMsgs=0;
+        haveStats=false; lastBatchesDone=lastCalls=lastAnswers=lastErrors=lastTimeouts=lastRefused=lastDropped=0;
+        lastOverwriteLogMs=0; lastOverwriteMask=0; lastConnectionEpoch=0; lastAlertId=0;
+        lastMode=-1; releaseAttempted=0; nextUpdateId=0; lastEventSeq=0;
+        for (int i=0;i<5;i++) {
+            lastGroupEpoch[i]=0; haveGroupEpoch[i]=false;
+            pending[i]=PendingUpdate(); retry[i]=RetryBlock();
+        }
+        tasks.clear(); diagState=ClusterDiag();
+    }
     ClusterDiag diagnostics() const { return diagState; }
     void update(const Alert &a,unsigned wanted,int mode,bool typeScroll=false) {
         updateAt(a,wanted,mode,scdiag::now(),typeScroll);
@@ -559,14 +578,14 @@ public:
             diagnosticsBase(kOffline,effectiveWanted,mode,0,0,effectiveWanted,ReasonInactive,empty);
             return;
         }
-        port.setNow(nowMs);
+        portRef().setNow(nowMs);
         if (mode != lastMode) {
-            port.resetBackoff(nowMs);           // mode change starts a fresh conflict count
+            portRef().resetBackoff(nowMs);           // mode change starts a fresh conflict count
             lastMode = mode;
         }
         const uint32_t activeAlertId = a.active() ? a.id : 0;
-        port.setAlertId(activeAlertId, nowMs);
-        TerminalSnapshot snap=port.snapshot(nowMs);
+        portRef().setAlertId(activeAlertId, nowMs);
+        TerminalSnapshot snap=portRef().snapshot(nowMs);
         if (snap.connectionEpoch != lastConnectionEpoch) {
             lastConnectionEpoch=snap.connectionEpoch;
             panel=Panel();
@@ -589,20 +608,20 @@ public:
         uint32_t epochBefore[5];
         for (int i=0;i<5;i++) epochBefore[i]=snap.groupEpoch[i];
         const unsigned watch=effectiveWanted | panelElements(panel) | panelElements(confirmedPanel);
-        port.borrowAt(watch, nowMs);
-        snap=port.snapshot(nowMs);
+        portRef().borrowAt(watch, nowMs);
+        snap=portRef().snapshot(nowMs);
         LayoutRequest req=makeReq(snap,effectiveWanted,mode);
         LayoutResult res=chooseLayout(req);
         if (mode==ModePriority && res.needTakeover) {
-            const unsigned granted=port.takeoverMask(res.needTakeover, nowMs);
+            const unsigned granted=portRef().takeoverMask(res.needTakeover, nowMs);
             if (granted) {
-                snap=port.snapshot(nowMs);
+                snap=portRef().snapshot(nowMs);
                 req=makeReq(snap,effectiveWanted,mode);
                 req.takeoverOk=true;
                 res=chooseLayout(req);
-                ForeignInfo peer=port.foreign();
+                ForeignInfo peer=portRef().foreign();
                 scdiag::log("6WB priority takeover request=%X granted=%X peer=%04X->%04X fkt=%03X handle=0x%02X host=%04X",
-                            req.wanted, granted, peer.src, peer.dst, peer.fkt, peer.handle, unsigned(port.listHost()));
+                            req.wanted, granted, peer.src, peer.dst, peer.fkt, peer.handle, unsigned(portRef().listHost()));
             } else {
                 req.takeoverOk=false;
                 res=chooseLayout(req);
@@ -634,10 +653,11 @@ public:
         if (unwantedOwned) {
             unsigned activeGroups = 0;
             for (size_t i = 0; i < tasks.size(); ++i) activeGroups |= tasks[i].group;
-            const unsigned rel = unwantedOwned & ~activeGroups;
+            // Keep ownership of blocked groups until a safe cleanup can be sent.
+            const unsigned rel = unwantedOwned & ~activeGroups & ~snap.blockedMask;
             if (rel) {
-                port.releaseGroups(rel, nowMs);
-                snap = port.snapshot(nowMs);
+                portRef().releaseGroups(rel, nowMs);
+                snap = portRef().snapshot(nowMs);
                 processEvents(snap);
             }
         }
@@ -718,7 +738,7 @@ public:
         for (size_t i=0;i<panelBatch.calls.size();++i)
             batchGroups|=callGroup(panelBatch.calls[i]);
         assignUpdateIds(panelBatch,next,activeAlertId,snap);
-        const SubmitResult r=port.submit(panelBatch);
+        const SubmitResult r=portRef().submit(panelBatch);
         diagState.result=(unsigned)r;
         if (r==kQueued || r==kMerged || r==kReplaced) {
             panel=next;
@@ -746,18 +766,19 @@ public:
         }
         scdiag::log("6WB mode=%s mask=%X calls=%u result=%s frame=%d host=%04X",
                     clusterModeName(mode),chosen,unsigned(panelBatch.calls.size()),
-                    submitResultName(r),frameChange,unsigned(port.listHost()));
+                    submitResultName(r),frameChange,unsigned(portRef().listHost()));
         diagnosticsBase(snap.status,effectiveWanted,mode,(snap.sharedMask|snap.ownedMask)&ElemAll,chosen,res.skipped,res.reasons,snap);
 #endif
     }
     void close() {
         if(!started) return;
-        port.waitIdle(1500);
+        portRef().waitIdle(1500);
         update(Alert(),0,ModeAdaptive);
-        port.waitIdle(1500);
+        portRef().waitIdle(1500);
         update(Alert(),0,ModeAdaptive);
-        port.waitIdle(1500);
-        port.stop();
+        portRef().waitIdle(1500);
+        if(!extPort) portRef().stop();
+        started=false;
     }
 };
 typedef ClusterT<HudTerminal> Cluster;

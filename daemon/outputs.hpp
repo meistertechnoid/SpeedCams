@@ -1,6 +1,7 @@
 #pragma once
 #include "osd.hpp"
 #include "../rhmiapp/overlay_safety.hpp"
+#include "hud/hud_runtime.hpp"
 namespace display {
 struct Drive {
     int gear,condition,raw,brake;
@@ -56,6 +57,7 @@ static int mask(const Settings &o,bool enabled,bool warning) {
     return m;
 }
 struct Outputs {
+    hud::Runtime hud;
     Cluster cluster;
     Worker window;
     int lastShown,lastBlock,lastBlockContext;
@@ -63,8 +65,10 @@ struct Outputs {
     unsigned optionsStamp;
     bool optionsLoaded;
     bool warningOverlay_;
-    Outputs():lastShown(-1),lastBlock(0),lastBlockContext(0),
+    Outputs():hud(),cluster(display::config(),&hud.term0()),lastShown(-1),lastBlock(0),lastBlockContext(0),
                optionsStamp(0),optionsLoaded(false),warningOverlay_(false){}
+    bool attach(nbt::most::Client &c) { return hud.attach(c); }
+    bool start() { const bool ok=hud.start(); cluster.start(); return ok; }
     bool warningOverlay() const { return warningOverlay_; }
     void update(gps::Sample &s,Alert a,const Drive &d) {
         unsigned now=scdiag::now();
@@ -81,7 +85,7 @@ struct Outputs {
         if(!s.valid || s.disabled) {a=Alert();s.warning=0;}
         s.type=a.type;s.limit=a.limit;s.id=a.id;s.metres=a.metres;
         int bits=a.active()?mask(o,prefs::get(4)!=0,s.warning):0;
-        cluster.update(a,bits,int(o.v[Mode]),o.v[TypeScroll]!=0);
+        hud.update(a,bits,o,prefs::get(4)!=0,cluster,now,s.warning);
         ClusterDiag cd=cluster.diagnostics();
         s.cwbState=cd.state;s.cwbWanted=cd.wanted;s.cwbMask=cd.mask;s.cwbPriority=cd.priority;
         s.cwbMode=cd.mode;s.cwbAvailable=cd.available;s.cwbChosen=cd.chosen;s.cwbSkip=cd.skip;s.cwbReason=cd.reason;
@@ -131,6 +135,6 @@ struct Outputs {
         if(block) {s.cidResult=0;s.cidReason=scdiag::CID_BLOCKED;}
 #endif
     }
-    void close() {window.close();cluster.close();}
+    void close() {cluster.close();hud.close(cluster);window.close();}
 };
 }

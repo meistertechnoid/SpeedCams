@@ -170,11 +170,15 @@ struct Config {
     bool logBatches;         // a line per finished batch (otherwise only status changes, refusals and failures)
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
+    bool measureForms;       // try the marked/bare ImageGetSize forms on transmission type 4/0 (6WB may answer only one)
+    void (*logLine)(const char* line, void* user); // optional ImageGetSize diagnostics sink (NULL = none)
+    void* logUser;
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
     uint8_t instance;        // MOST HUDTerminal instance / Экземпляр MOST HUDTerminal
     bool traceProjection;    // 6WB HUD diagnostics / Диагностика проекции 6WB
     Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
-               logBatches(false), measureHandle(0), nativeBars(false), instance(kInst), traceProjection(false) {}
+               logBatches(false), measureHandle(0), measureForms(false), logLine(NULL), logUser(NULL),
+               nativeBars(false), instance(kInst), traceProjection(false) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -277,6 +281,10 @@ public:
     uint16_t selfAddress() const { return self_; }
     // The cluster's answer to the measureHandle ImageGetSize, once it has arrived; false until then.
     bool measuredSize(int& w, int& h) const;
+    // Every ImageGetSize form of this measurement was explicitly refused (no answer).
+    bool measureRefused() const { return measureRefused_; }
+    // Every form was tried; still listening for a late answer, defaults meanwhile.
+    bool measureExhausted() const { return measureExhausted_; }
     // TextareaSetText calls the cluster answered with an error (a glyph its font lacks), and the last one's handle.
     uint32_t textRefusals(uint16_t* lastHandle) const;
     uint32_t bitmapFailures() const { return bitmapFailures_; }
@@ -384,6 +392,10 @@ private:
 
     bool nativeReady() const;
     bool wantsNativeBars();
+    void beginMeasure();
+    void cancelMeasure();
+    void nextMeasureForm(uint32_t now, bool refused, const char* why);
+    void note(const char* fmt, ...);
     void onAnswer(const most::View& m, uint32_t now);
     void onCommand(const most::View& m, uint32_t now);
     void onIndirect(const most::View& m, uint32_t now);
@@ -398,6 +410,7 @@ private:
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
     bool awaited(const most::View& m, uint32_t now) const;
     void finishIfDone(uint32_t now);
+    void markReleasedHidden(unsigned groupMask);
 
     // Classification / rights helpers.
     bool okLinkState() const;
@@ -524,9 +537,17 @@ private:
 
     // The one-shot picture-buffer measurement (cfg_.measureHandle). Sent outside the batch queue and not tracked in
     // inFlight_, so no answer keeps the defaults instead of failing the terminal; a late one is still taken.
-    bool measureDue_;        // ready, not yet asked this ready-session
-    bool measureInFlight_;   // asked, waiting for the answer
-    bool measureLate_;       // past copyMs, and still listening
+    bool measureDue_;        // next form is due to be sent
+    bool measureInFlight_;   // current form was sent and is waiting for the answer
+    bool measureLate_;       // current form is past copyMs, and still listening
+    bool measureUnsent_;     // next() built the request; the send guard has not accepted it yet
+    bool measureListening_;  // a measurement session is active (accepts answers for the handle)
+    bool measureExhausted_;  // all forms were tried; still listening for a late answer
+    bool measureRefused_;    // all forms were explicitly refused (no answer)
+    bool measureAnyTimeout_; // at least one form timed out or could not be sent
+    int measureForm_;        // current/next form index
+    uint32_t measureTag_;    // hdrTag of the request built by next()
+    bool lastNextWasMeasure_; // the last message returned by next() was the measurement
     uint32_t measureSentMs_;
     bool haveSize_;
     int sizeW_, sizeH_;
@@ -611,6 +632,10 @@ public:
     // A route for 82/00, link and registry listeners and, when sending, allowSend. Without allowSend the client refuses
     // every call, which is what the shadow mode wants: the terminal only watches.
     bool attach(most::Client& c, bool sending = true);
+    // Replace the active Core configuration (handles, measureHandle, navFrame,
+    // etc.) while keeping the registered route and thread. The instance cannot
+    // change. Work queued under the previous configuration is discarded.
+    bool reconfigure(const Config& cfg);
     void setSender(SendFn fn, void* user);        // in place of the client's send (host tests)
     void setStatusListener(StatusCb cb, void* user);
     bool start();
@@ -624,6 +649,8 @@ public:
     bool waiting(int slot) const;
     bool waitIdle(uint32_t ms);
     bool measuredSize(int& w, int& h) const;
+    bool measureRefused() const;
+    bool measureExhausted() const;
     bool measuring() const;
     unsigned borrow(unsigned wanted);
     void borrowAt(unsigned wanted, uint32_t now);
@@ -676,6 +703,7 @@ private:
 
     const uint8_t instance_;
     Core core_;
+    std::vector<most::RegistryEntry> lastReg_;
     most::Client* client_;
     SendFn send_;
     void* sendUser_;

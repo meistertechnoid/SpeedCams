@@ -164,6 +164,208 @@ static void testMeasure() {
     printf("  measure: a late answer taken, its copies ours, another handle and an error let go, asked again on a move, not on a repeat\n");
 }
 
+struct LogSink {
+    std::vector<std::string> lines;
+};
+static void captureLog(const char* line, void* user) {
+    if (line) static_cast<LogSink*>(user)->lines.push_back(line);
+}
+static bool hasLog(const LogSink& sink, const char* part) {
+    for (size_t i = 0; i < sink.lines.size(); ++i)
+        if (sink.lines[i].find(part) != std::string::npos) return true;
+    return false;
+}
+static Wire errorAck(uint16_t h) {
+    std::vector<uint8_t> p;
+    p.push_back((uint8_t)(h >> 8));
+    p.push_back((uint8_t)h);
+    return Wire(kHost, kSelf, kGetSize, most::kOpErrorAck, p);
+}
+
+// 6WB measurements: the marked form on transmission 4, the seven-byte marked
+// answer and the six-byte answer, sequential fallback over forms on refusal or
+// timeout, and all forms refused with no terminal failure. 6WA on handle 5
+// keeps the bare form first.
+static void testMeasureForms() {
+    Config c = config();
+    c.handles.allow(0x1f);
+    c.measureHandle = 0x1f;
+    c.measureForms = true;
+    LogSink sink;
+    c.logLine = &captureLog;
+    c.logUser = &sink;
+    int w = 0, h = 0;
+    {
+        Core k = readyCore(c);
+        most::Msg m;
+        assert(k.measuring());
+        assert(k.next(0, m) && m.fkt == kGetSize && m.txType == 4 && m.data.size() == 3 &&
+               rdBe16(&m.data[0]) == 0x1f && m.data[2] == 1);
+        most::Msg actual = m;
+        actual.src = kSelf;
+        assert(k.sendAllowed(actual, 1));
+        const uint8_t p[] = {0x00, 0x1f, 0x01, 0x00, 0xdd, 0x00, 0x9e};
+        Wire marked(kHost, kSelf, kGetSize, most::kOpResultAck, std::vector<uint8_t>(p, p + sizeof(p)));
+        k.onMessage(marked.v, 20);
+        assert(k.measuredSize(w, h) && w == 221 && h == 158 && !k.measuring());
+        assert(k.status() == kReady && !k.measureRefused() && !k.measureExhausted());
+        assert(hasLog(sink, "tx inst=0 handle=0x1F form=marked tx=4 attempt=1/4"));
+        assert(hasLog(sink, "answer inst=0 handle=0x1F size=221x158 len=7 late=0"));
+        assert(hasLog(sink, "data=00 1F 01 00 DD 00 9E"));
+    }
+    {
+        // The first form is refused: the second (marked, transmission 0) answers.
+        LogSink s2;
+        Config c2 = c;
+        c2.logLine = &captureLog;
+        c2.logUser = &s2;
+        Core k = readyCore(c2);
+        most::Msg m;
+        assert(k.next(0, m) && m.txType == 4 && m.data.size() == 3);
+        most::Msg a = m; a.src = kSelf;
+        assert(k.sendAllowed(a, 1));
+        Wire ref = errorAck(0x1f);
+        k.onMessage(ref.v, 2);
+        assert(k.status() == kReady && !k.measuredSize(w, h) && k.measuring() && !k.measureRefused());
+        assert(k.next(3, m) && m.txType == 0 && m.data.size() == 3 && m.data[2] == 1);
+        a = m; a.src = kSelf;
+        assert(k.sendAllowed(a, 4));
+        Wire six = sizeAnswer(kSelf, 0x1f, 221, 158);
+        k.onMessage(six.v, 5);
+        assert(k.measuredSize(w, h) && w == 221 && h == 158 && !k.measuring());
+        assert(hasLog(s2, "refused inst=0 handle=0x1F form=marked tx=4 op=ErrorAck"));
+        assert(hasLog(s2, "op=ErrorAck len=2 data=00 1F"));
+        assert(hasLog(s2, "tx inst=0 handle=0x1F form=marked tx=0 attempt=2/4"));
+        assert(hasLog(s2, "answer inst=0 handle=0x1F size=221x158 len=6 late=0"));
+        assert(hasLog(s2, "data=00 1F 00 DD 00 9E"));
+    }
+    {
+        // A reply with the wrong shape/selector is refused and its raw bytes are logged.
+        LogSink s2b;
+        Config c2b = c;
+        c2b.logLine = &captureLog;
+        c2b.logUser = &s2b;
+        Core k = readyCore(c2b);
+        most::Msg m;
+        assert(k.next(0, m) && m.txType == 4 && m.data.size() == 3);
+        most::Msg a = m; a.src = kSelf;
+        assert(k.sendAllowed(a, 1));
+        const uint8_t bad[] = {0x00, 0x1f, 0x07};
+        Wire odd(kHost, kSelf, kGetSize, most::kOpResultAck, std::vector<uint8_t>(bad, bad + sizeof(bad)));
+        k.onMessage(odd.v, 2);
+        assert(k.status() == kReady && !k.measuredSize(w, h) && k.measuring());
+        assert(hasLog(s2b, "refused-shape inst=0 handle=0x1F form=marked tx=4 len=3 data=00 1F 07"));
+        assert(k.next(3, m) && m.txType == 0 && m.data.size() == 3);
+    }
+    {
+        // All four forms explicitly refused: no size, no retry, no failure.
+        LogSink s3;
+        Config c3 = c;
+        c3.logLine = &captureLog;
+        c3.logUser = &s3;
+        Core k = readyCore(c3);
+        for (int i = 0; i < 4; ++i) {
+            most::Msg m;
+            assert(k.next((uint32_t)(i * 10), m) && m.fkt == kGetSize);
+            const bool marked = i < 2;
+            assert(m.txType == (i % 2 == 0 ? 4 : 0));
+            assert(m.data.size() == (marked ? 3u : 2u));
+            if (marked) assert(m.data[2] == 1);
+            assert(rdBe16(&m.data[0]) == 0x1f);
+            most::Msg a = m; a.src = kSelf;
+            assert(k.sendAllowed(a, (uint32_t)(i * 10 + 1)));
+            Wire ref = errorAck(0x1f);
+            k.onMessage(ref.v, (uint32_t)(i * 10 + 2));
+            if (i < 3) assert(!k.measureRefused() && k.measuring());
+        }
+        assert(k.measureRefused() && !k.measureExhausted() && !k.measuring());
+        assert(k.status() == kReady && !k.measuredSize(w, h));
+        most::Msg m;
+        assert(!k.next(100, m));
+        assert(hasLog(s3, "refused inst=0 handle=0x1F form=bare tx=0"));
+        assert(hasLog(s3, "refused-all inst=0 handle=0x1F forms=4"));
+        assert(hasLog(s3, "attempt=4/4"));
+    }
+    {
+        // No answer to one form: move to the next; a late answer still counts.
+        LogSink s4;
+        Config c4 = c;
+        c4.logLine = &captureLog;
+        c4.logUser = &s4;
+        Core k = readyCore(c4);
+        most::Msg m;
+        assert(k.next(0, m) && m.txType == 4 && m.data.size() == 3);
+        most::Msg a = m; a.src = kSelf;
+        assert(k.sendAllowed(a, 1));
+        k.tick(c4.copyMs + 1);
+        assert(k.measuring() && !k.measureExhausted());
+        assert(k.next(c4.copyMs + 2, m) && m.txType == 0 && m.data.size() == 3);
+        a = m; a.src = kSelf;
+        assert(k.sendAllowed(a, c4.copyMs + 3));
+        Wire late = sizeAnswer(kSelf, 0x1f, 221, 158);
+        k.onMessage(late.v, c4.copyMs + 100);
+        assert(k.measuredSize(w, h) && w == 221 && h == 158 && !k.measuring());
+        assert(hasLog(s4, "timeout inst=0 handle=0x1F form=marked tx=4 waited=1500ms"));
+        assert(hasLog(s4, "answer inst=0 handle=0x1F size=221x158 len=6 late=1"));
+    }
+    {
+        // All forms silently time out: exhausted but still listening; defaults stand.
+        LogSink s5;
+        Config c5 = c;
+        c5.logLine = &captureLog;
+        c5.logUser = &s5;
+        Core k = readyCore(c5);
+        uint32_t t = 0;
+        for (int i = 0; i < 4; ++i) {
+            most::Msg m;
+            assert(k.next(t, m) && m.fkt == kGetSize);
+            most::Msg a = m; a.src = kSelf;
+            assert(k.sendAllowed(a, t + 1));
+            t += c5.copyMs;
+            k.tick(t + 1);
+        }
+        assert(k.measureExhausted() && !k.measureRefused() && !k.measuring());
+        assert(k.status() == kReady && !k.measuredSize(w, h));
+        assert(hasLog(s5, "exhausted inst=0 handle=0x1F forms=4 timeout=1"));
+        Wire late = sizeAnswer(kSelf, 0x1f, 221, 158);
+        k.onMessage(late.v, t + 10);
+        assert(k.measuredSize(w, h) && w == 221 && h == 158 && !k.measuring());
+    }
+    {
+        // A send guard refusal must not fail the terminal or stall the forms.
+        Core k = readyCore(c);
+        most::Msg m;
+        assert(k.next(0, m) && m.txType == 4);
+        most::Msg bad = m;
+        bad.dst = 0x0999;
+        assert(!k.sendAllowed(bad, 1));
+        assert(k.status() == kReady && k.measuring());
+        assert(k.next(2, m) && m.txType == 0 && m.data.size() == 3);
+    }
+    {
+        // 6WA handle 5 asks the bare form first; a refusal falls back to marked tx 0.
+        Config c6 = config();
+        c6.measureHandle = 5;
+        c6.measureForms = true;
+        Core k = readyCore(c6);
+        most::Msg m;
+        assert(k.next(0, m) && m.fkt == kGetSize && m.txType == 0 && m.data.size() == 2 &&
+               rdBe16(&m.data[0]) == 5);
+        most::Msg a = m; a.src = kSelf;
+        assert(k.sendAllowed(a, 1));
+        Wire ref = errorAck(5);
+        k.onMessage(ref.v, 2);
+        assert(k.next(3, m) && m.txType == 0 && m.data.size() == 3 && m.data[2] == 1 &&
+               rdBe16(&m.data[0]) == 5);
+        a = m; a.src = kSelf;
+        assert(k.sendAllowed(a, 4));
+        Wire ans = sizeAnswer(kSelf, 5, 126, 77);
+        k.onMessage(ans.v, 5);
+        assert(k.measuredSize(w, h) && w == 126 && h == 77);
+    }
+    printf("  measure forms: marked/tx4 first for 0x1F, bare first for 5, fallback on refusal/timeout, late answer taken\n");
+}
+
 static void testMeasureRefusedAfterTakeover() {
     Config c = config();
     c.measureHandle = 5;
@@ -1063,6 +1265,55 @@ static void testGuidanceMovedOnClient() {
     fake_dsi::detach();
 }
 
+// The measurement request must pass the client's send guard (it is outside inFlight_): the guarded send
+// path on a real most::Client puts the marked tx 4 request on the wire, and its answer is taken.
+static void testMeasureOnClient() {
+    fake_dsi::reset();
+    most::Client client;
+    Config c = config();
+    c.handles.allow(0x1f);
+    c.measureHandle = 0x1f;
+    c.measureForms = true;
+    HudTerminal t(c);
+    assert(t.attach(client));
+    assert(client.start("T"));
+    assert(t.start());
+    fake_dsi::attach();
+    std::vector<uint8_t> resp;
+    most::putLe32(resp, 77);
+    most::putLe16(resp, kSelf);
+    fake_dsi::data(most::kInfoClientResponse, &resp[0], (uint32_t)resp.size());
+    std::vector<uint8_t> reg;
+    most::putLe32(reg, 1);
+    most::putLe16(reg, kHost); most::putLe16(reg, most::registryKey(0x82, 0));
+    fake_dsi::data(most::kAttrRegistry, &reg[0], (uint32_t)reg.size());
+    assert(t.status() == kReady);
+
+    bool found = false;
+    for (int tries = 0; tries < 300 && !found; ++tries) {
+        std::vector<fake_dsi::Call> calls = fake_dsi::snapshot();
+        for (size_t i = 0; i < calls.size() && !found; ++i) {
+            if (calls[i].kind != fake_dsi::Call::kRequest || calls[i].id != most::kReqProcessMessage ||
+                calls[i].payload.size() <= 4) continue;
+            most::View v;
+            if (!most::parseView(&calls[i].payload[4], calls[i].payload.size() - 4, v)) continue;
+            if (v.fblock != kFBlock || v.inst != 0 || v.fkt != kGetSize) continue;
+            assert(v.src == kSelf && v.dst == kHost && v.txType == 4 && v.len == 3);
+            assert(v.data[0] == 0 && v.data[1] == 0x1f && v.data[2] == 1);
+            found = true;
+        }
+        if (!found) usleep(10 * 1000);
+    }
+    assert(found);
+    const uint8_t p[] = {0x00, 0x1f, 0x00, 0xdd, 0x00, 0x9e};
+    Wire ans(kHost, kSelf, kGetSize, most::kOpResultAck, std::vector<uint8_t>(p, p + sizeof(p)));
+    t.onMessage(ans.v);
+    int w = 0, h = 0;
+    assert(t.measuredSize(w, h) && w == 221 && h == 158);
+    t.stop();
+    fake_dsi::detach();
+}
+
 // Attached without sending (the shadow mode): the terminal watches, and the client refuses any call to 82/00.
 static void testWatchOnly() {
     fake_dsi::reset();
@@ -1099,6 +1350,7 @@ static void testWatchOnly() {
 int main() {
     testStatusAndOffline();
     testMeasure();
+    testMeasureForms();
     testMeasureRefusedAfterTakeover();
     testReplyBarrier();
     testMergedReplyBarrier();
@@ -1125,6 +1377,7 @@ int main() {
     testLateAnswerAfterLinkDrop();
     testThreaded();
     testOnClient();
+    testMeasureOnClient();
     testWatchOnly();
     testGuidanceMovedOnClient();
     printf("test_hud_terminal: all passed\n");
