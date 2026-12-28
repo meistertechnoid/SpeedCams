@@ -3,9 +3,10 @@
 #include "../daemon/cluster_layout.hpp"
 #include <string.h>
 namespace display {
-// Mode replaces the old Priority boolean: 0 free-only, 1 adaptive (default),
-// 2 priority. Type and distance are independent toggles; DistanceOff is
-// appended so all existing setting indices stay compatible.
+// Mode: 0 free buffers (default/unchecked), 2 priority (checked). Value 1 is
+// the legacy adaptive mode and is normalized to ModeFree when loaded.
+// Type and distance are independent toggles; DistanceOff is appended so all
+// existing setting indices stay compatible.
 enum { Mode, SignOff, TypeOff, CameraOff, ScaleOff, OnlyOver, Overlay, Everywhere,
        SpeedOff, BarOff, Bottom, Size, Opacity, Limit, Speed, Distance, Type, DistanceOff,
        TypeScroll, ClusterType, ProjectionProfile, Count };
@@ -21,7 +22,7 @@ struct Settings {
     Settings() { defaults(); }
     void defaults() {
         for(int i=0;i<Count;i++) v[i]=0;
-        v[Mode]=ModeAdaptive; // preserve factory navigation, use only freed compatible fields
+        v[Mode]=ModeFree;    // default: occupy free buffers only
         v[Overlay]=1;       // warnings are expected on the central display after installation
         v[Everywhere]=1;    // show approach warnings outside the SpeedCam screen too
         v[TypeScroll]=1;    // scroll long camera type names on 6WB by default
@@ -31,12 +32,12 @@ struct Settings {
     static void convertOld(const unsigned* old,Settings& tmp,bool legacy) {
         tmp.defaults();
         for(int i=0;i<17;++i) tmp.v[i]=old[i];
-        tmp.v[Mode]=old[0]?ModePriority:ModeAdaptive;
+        tmp.v[Mode]=old[0]?ModePriority:ModeFree;
         // The old split toggle turned off both type and distance.
         tmp.v[TypeOff]=old[2]?1u:0u;
         tmp.v[DistanceOff]=old[2]?1u:0u;
         if(legacy) {
-            tmp.v[Mode]=ModeAdaptive;
+            tmp.v[Mode]=ModeFree;
             tmp.v[Overlay]=1;
             tmp.v[Everywhere]=1;
         }
@@ -82,6 +83,7 @@ struct Settings {
         }
         fclose(f);
         if(!ok) return false;
+        if(tmp.v[Mode]==ModeAdaptive) tmp.v[Mode]=ModeFree;
         *this=tmp;
         return true;
     }

@@ -27,8 +27,6 @@
     <raAction id="1410"/>
     <raAction id="1411"/>
     <raAction id="1412"/>
-    <raAction id="1413"/>
-    <raAction id="1414"/>
     <raAction id="1415"/>
     <raAction id="1416"/>
     <raAction id="1417"/>
@@ -45,7 +43,7 @@
     <raAction id="1445"/>
     <raAction id="1446"/>
     <raAction id="1447"/>
-    <raAction id="1448"/>
+    <raAction id="1448"/><raAction id="1450"/>
     <raAction id="300"/>
       <raAction id="304"/>
       <raAction id="305"/>
@@ -57,6 +55,7 @@
       <hmiAction id="25" target="16"/>
       <hmiAction id="26" target="17"/>
       <hmiAction id="27" target="18"/>
+      <hmiAction id="28" target="19"/>
       <raAction id="801"/>
       <raAction id="802"/>
       <raAction id="803"/>
@@ -91,8 +90,17 @@
       <raDataModel id="209" modelType="Richtext"/>
       <raDataModel id="210" modelType="Richtext"/>
       <raDataModel id="211" modelType="Richtext"/>
-      <raDataModel id="212" modelType="Richtext"/>
-      <raDataModel id="213" modelType="Richtext"/>
+      <textIdModel id="212" textId="1380"><synonyms/></textIdModel>
+      <textIdModel id="213" textId="1381"><synonyms/></textIdModel>
+      <textIdModel id="229" textId="1382"><synonyms/></textIdModel>
+      <textIdModel id="230" textId="1383"><synonyms/></textIdModel>
+      <textIdModel id="231" textId="1384"><synonyms/></textIdModel>
+      <textIdModel id="232" textId="1385"><synonyms/></textIdModel>
+      <textIdModel id="233" textId="1386"><synonyms/></textIdModel>
+      <textIdModel id="234" textId="1387"><synonyms/></textIdModel>
+      <textIdModel id="235" textId="1388"><synonyms/></textIdModel>
+      <textIdModel id="236" textId="1389"><synonyms/></textIdModel>
+      <textIdModel id="237" textId="1390"><synonyms/></textIdModel>
       <raDataModel id="214" modelType="Richtext"/>
       <raDataModel id="223" modelType="Richtext"/>
       <raDataModel id="224" modelType="Richtext"/>
@@ -160,6 +168,7 @@
       <textIdModel id="45" textId="65"><synonyms/></textIdModel>
       <textIdModel id="46" textId="66"><synonyms/></textIdModel>
       <textIdModel id="47" textId="67"><synonyms/></textIdModel>
+      <textIdModel id="48" textId="68"><synonyms/></textIdModel>
       <textIdModel id="701" textId="1010"><synonyms/></textIdModel>
       <textIdModel id="702" textId="1020"><synonyms/></textIdModel>
       <textIdModel id="703" textId="1030"><synonyms/></textIdModel>
@@ -200,9 +209,7 @@
       <textIdModel id="3069" textId="561"><synonyms/></textIdModel>
       <textIdModel id="3070" textId="562"><synonyms/></textIdModel>
       <textIdModel id="3071" textId="563"><synonyms/></textIdModel>
-      <textIdModel id="3072" textId="1000"><synonyms/></textIdModel>
-      <textIdModel id="3073" textId="1001"><synonyms/></textIdModel>
-      <textIdModel id="3074" textId="1002"><synonyms/></textIdModel>
+      <textIdModel id="3072" textId="1002"><synonyms/></textIdModel>
       <textIdModel id="3075" textId="1110"><synonyms/></textIdModel>
       <textIdModel id="3076" textId="1111"><synonyms/></textIdModel>
       <textIdModel id="3077" textId="1112"><synonyms/></textIdModel>
@@ -222,8 +229,6 @@
       <raBoolModel id="3110"/>
       <raBoolModel id="3111"/>
       <raBoolModel id="3112"/>
-      <raBoolModel id="3113"/>
-      <raBoolModel id="3114"/>
       <raBoolModel id="3115"/>
       <raBoolModel id="3116"/>
       <raBoolModel id="3117"/>
@@ -259,13 +264,10 @@
         <components>
           <button action="20" id="80" model="40" text="SpeedCam"/>
           <button action="21" id="81" model="41" text="SpeedCam"/>
-          <button action="22" id="82" model="42" text="SpeedCam"/>
-          <button action="23" id="83" model="43" text="SpeedCam"/>
-          <button action="24" id="84" model="44" text="SpeedCam"/>
+          <button action="28" id="88" model="48" text="SpeedCam"/>
           <button action="25" id="85" model="45" text="SpeedCam"/>
           <button action="26" id="86" model="46" text="SpeedCam"/>
           <button action="27" id="87" model="47" text="SpeedCam"/>
-          <button action="831" id="1131" model="731" text="SpeedCam"/>
           
           
         </components>
@@ -335,13 +337,15 @@
       </components>
     </hmiState>
       <hmiState id="12" parentId="10" text="SpeedCam" textModel="41"><properties><property id="24" value="3"/></properties><components><label id="902" model="202" text="SpeedCam"/><label id="903" model="203" text="SpeedCam"/><label id="914" model="214" text="SpeedCam"/></components></hmiState>
-      <hmiState id="13" parentId="10" text="SpeedCam" textModel="42"><properties><property id="24" value="3"/></properties><components><button action="300" id="600" model="400" text="Setting"/><radiobutton action="1400" id="2000" model="3100" text="SpeedCam" textModel="3060"/><radiobutton action="1401" id="2001" model="3101" text="SpeedCam" textModel="3061"/><radiobutton action="1402" id="2002" model="3102" text="SpeedCam" textModel="3062"/><radiobutton action="1403" id="2003" model="3103" text="SpeedCam" textModel="3063"/><radiobutton action="1404" id="2004" model="3104" text="SpeedCam" textModel="3064"/><radiobutton action="1405" id="2005" model="3105" text="SpeedCam" textModel="3065"/><checkbox action="1406" id="2006" model="3106" text="SpeedCam" textModel="3066"/><checkbox action="1438" id="2038" model="3138" text="SpeedCam" textModel="3142"/><checkbox action="1439" id="2039" model="3139" text="SpeedCam" textModel="3143"/><checkbox action="1440" id="2040" model="3140" text="SpeedCam" textModel="3144"/><checkbox action="1441" id="2041" model="3141" text="SpeedCam" textModel="3145"/><checkbox action="1407" id="2007" model="3107" text="SpeedCam" textModel="3067"/><checkbox action="1442" id="2042" model="3146" text="SpeedCam" textModel="3147"/><checkbox action="1443" id="2043" model="3148" text="SpeedCam" textModel="3149"/><checkbox action="1444" id="2044" model="3150" text="SpeedCam" textModel="3151"/><checkbox action="1445" id="2045" model="3152" text="SpeedCam" textModel="3153"/><checkbox action="1446" id="2046" model="3154" text="SpeedCam" textModel="3155"/><checkbox action="1447" id="2047" model="3156" text="SpeedCam" textModel="3157"/><checkbox action="1448" id="2048" model="3158" text="SpeedCam" textModel="3159"/><label id="904" model="204" text="SpeedCam"/></components></hmiState>
-      <hmiState id="14" parentId="10" text="SpeedCam" textModel="43"><properties><property id="24" value="3"/></properties><components><button action="304" id="604" model="404" text="Setting"/><button action="843" id="615" model="744" text="SpeedCam"/><button action="844" id="616" model="745" text="SpeedCam"/><label id="617" model="228" text="SpeedCam"/><radiobutton action="1412" id="2012" model="3112" text="SpeedCam" textModel="3072"/><radiobutton action="1413" id="2013" model="3113" text="SpeedCam" textModel="3073"/><radiobutton action="1414" id="2014" model="3114" text="SpeedCam" textModel="3074"/><button action="801" id="1101" model="701" text="SpeedCam"/><button action="802" id="1102" model="702" text="SpeedCam"/><button action="803" id="1103" model="703" text="SpeedCam"/><button action="804" id="1104" model="704" text="SpeedCam"/><button action="805" id="1105" model="705" text="SpeedCam"/><button action="840" id="613" model="741" text="SpeedCam"/><button action="842" id="614" model="743" text="SpeedCam"/><label id="905" model="205" text="SpeedCam"/></components></hmiState>
+      <hmiState id="13" parentId="10" text="SpeedCam" textModel="42"><properties><property id="24" value="3"/></properties><components><button action="300" id="600" model="400" text="Setting"/><radiobutton action="1402" id="2002" model="3102" text="SpeedCam" textModel="3062"/><radiobutton action="1400" id="2000" model="3100" text="SpeedCam" textModel="3060"/><radiobutton action="1401" id="2001" model="3101" text="SpeedCam" textModel="3061"/><radiobutton action="1403" id="2003" model="3103" text="SpeedCam" textModel="3063"/><radiobutton action="1404" id="2004" model="3104" text="SpeedCam" textModel="3064"/><radiobutton action="1405" id="2005" model="3105" text="SpeedCam" textModel="3065"/><checkbox action="1406" id="2006" model="3106" text="SpeedCam" textModel="3066"/><checkbox action="1438" id="2038" model="3138" text="SpeedCam" textModel="3142"/><checkbox action="1439" id="2039" model="3139" text="SpeedCam" textModel="3143"/><checkbox action="1440" id="2040" model="3140" text="SpeedCam" textModel="3144"/><checkbox action="1441" id="2041" model="3141" text="SpeedCam" textModel="3145"/><checkbox action="1407" id="2007" model="3107" text="SpeedCam" textModel="3067"/><checkbox action="1442" id="2042" model="3146" text="SpeedCam" textModel="3147"/><checkbox action="1443" id="2043" model="3148" text="SpeedCam" textModel="3149"/><checkbox action="1444" id="2044" model="3150" text="SpeedCam" textModel="3151"/><checkbox action="1445" id="2045" model="3152" text="SpeedCam" textModel="3153"/><checkbox action="1446" id="2046" model="3154" text="SpeedCam" textModel="3155"/><checkbox action="1447" id="2047" model="3156" text="SpeedCam" textModel="3157"/><checkbox action="1448" id="2048" model="3158" text="SpeedCam" textModel="3159"/><label id="904" model="204" text="SpeedCam"/></components></hmiState>
+      <hmiState id="14" parentId="10" text="SpeedCam" textModel="43"><properties><property id="24" value="3"/></properties><components><button action="304" id="604" model="404" text="Setting"/><button action="843" id="615" model="744" text="SpeedCam"/><button action="844" id="616" model="745" text="SpeedCam"/><label id="617" model="228" text="SpeedCam"/><checkbox action="1412" id="2012" model="3112" text="SpeedCam" textModel="3072"/><button action="801" id="1101" model="701" text="SpeedCam"/><button action="802" id="1102" model="702" text="SpeedCam"/><button action="803" id="1103" model="703" text="SpeedCam"/><button action="804" id="1104" model="704" text="SpeedCam"/><button action="805" id="1105" model="705" text="SpeedCam"/><button action="840" id="613" model="741" text="SpeedCam"/><button action="842" id="614" model="743" text="SpeedCam"/><label id="905" model="205" text="SpeedCam"/></components></hmiState>
       <hmiState id="15" parentId="10" text="SpeedCam" textModel="44"><properties><property id="24" value="3"/></properties><components><button action="305" id="605" model="405" text="Setting"/><radiobutton action="1408" id="2008" model="3108" text="SpeedCam" textModel="3068"/><radiobutton action="1409" id="2009" model="3109" text="SpeedCam" textModel="3069"/><radiobutton action="1410" id="2010" model="3110" text="SpeedCam" textModel="3070"/><radiobutton action="1411" id="2011" model="3111" text="SpeedCam" textModel="3071"/><label id="906" model="206" text="SpeedCam"/><label id="915" model="222" text="SpeedCam"/></components></hmiState>
       <hmiState id="16" parentId="10" text="SpeedCam" textModel="45"><properties><property id="24" value="3"/></properties><components><label id="907" model="207" text="SpeedCam"/><label id="908" model="208" text="SpeedCam"/><label id="916" model="223" text="SpeedCam"/><button action="838" id="611" model="739" text="SpeedCam"/><button action="837" id="610" model="738" text="SpeedCam"/><button action="839" id="612" model="740" text="SpeedCam"/><label id="917" model="224" text="SpeedCam"/><label id="918" model="225" text="SpeedCam"/><label id="919" model="226" text="SpeedCam"/></components></hmiState>
       <hmiState id="17" parentId="10" text="SpeedCam" textModel="46"><properties><property id="24" value="3"/></properties><components><button action="835" id="608" model="736" text="SpeedCam"/><button action="836" id="609" model="737" text="SpeedCam"/><label id="909" model="209" text="SpeedCam"/><label id="910" model="210" text="SpeedCam"/><label id="911" model="211" text="SpeedCam"/></components></hmiState>
-      <hmiState id="18" parentId="10" text="SpeedCam" textModel="47"><properties><property id="24" value="3"/></properties><components><label id="912" model="212" text="SpeedCam"/><label id="913" model="213" text="SpeedCam"/></components></hmiState>
-    <hmiState id="50" parentId="10" text="SpeedCam" textModel="731"><properties><property id="24" value="3"/></properties><components><button action="806" id="1106" model="706" text="SpeedCam"/><button action="807" id="1107" model="707" text="SpeedCam"/><button action="808" id="1108" model="708" text="SpeedCam"/><button action="809" id="1109" model="709" text="SpeedCam"/><button action="810" id="1110" model="710" text="SpeedCam"/><radiobutton action="1415" id="2015" model="3115" text="SpeedCam" textModel="3075"/><radiobutton action="1416" id="2016" model="3116" text="SpeedCam" textModel="3076"/><radiobutton action="1417" id="2017" model="3117" text="SpeedCam" textModel="3077"/><radiobutton action="1418" id="2018" model="3118" text="SpeedCam" textModel="3078"/><radiobutton action="1419" id="2019" model="3119" text="SpeedCam" textModel="3079"/><radiobutton action="1420" id="2020" model="3120" text="SpeedCam" textModel="3080"/></components></hmiState>
+      <hmiState id="18" parentId="10" text="SpeedCam" textModel="47"><properties><property id="24" value="3"/></properties><components><button id="912" model="212" text="SpeedCam" action="1450"/><button id="913" model="213" text="SpeedCam" action="1450"/><button id="960" model="229" text="SpeedCam" action="1450"/><button id="961" model="230" text="SpeedCam" action="1450"/><button id="962" model="231" text="SpeedCam" action="1450"/><button id="963" model="232" text="SpeedCam" action="1450"/><button id="964" model="233" text="SpeedCam" action="1450"/><button id="965" model="234" text="SpeedCam" action="1450"/><button id="966" model="235" text="SpeedCam" action="1450"/><button id="967" model="236" text="SpeedCam" action="1450"/><button id="968" model="237" text="SpeedCam" action="1450"/></components></hmiState>
+    <hmiState id="19" parentId="10" text="SpeedCam" textModel="48"><properties><property id="24" value="3"/></properties><components><button action="22" id="82" model="42" text="SpeedCam"/><button action="23" id="83" model="43" text="SpeedCam"/><button action="831" id="1131" model="731" text="SpeedCam"/><button action="24" id="84" model="44" text="SpeedCam"/></components></hmiState>
+
+    <hmiState id="50" parentId="10" text="SpeedCam" textModel="731"><properties><property id="24" value="3"/></properties><components><button action="806" id="1106" model="706" text="SpeedCam"/><button action="807" id="1107" model="707" text="SpeedCam"/><button action="808" id="1108" model="708" text="SpeedCam"/><button action="809" id="1109" model="709" text="SpeedCam"/><button action="810" id="1110" model="710" text="SpeedCam"/><radiobutton action="1416" id="2016" model="3116" text="SpeedCam" textModel="3076"/><radiobutton action="1415" id="2015" model="3115" text="SpeedCam" textModel="3075"/><radiobutton action="1417" id="2017" model="3117" text="SpeedCam" textModel="3077"/><radiobutton action="1419" id="2019" model="3119" text="SpeedCam" textModel="3079"/><radiobutton action="1418" id="2018" model="3118" text="SpeedCam" textModel="3078"/><radiobutton action="1420" id="2020" model="3120" text="SpeedCam" textModel="3080"/></components></hmiState>
     </hmiStates>
     <hmiViews>
       <pad id="180" applicationType="OnlineServices" layoutType="1" model="181" textModel="3" iconModel="4" action="5" weight="200" entryButtonFocusID="32751" widgetName="LT_Label_ID6L_Pad_1Row_1TextCentered">

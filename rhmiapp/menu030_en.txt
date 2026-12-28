@@ -28,8 +28,7 @@
 65=Camera database
 66=Diagnostics
 67=About
-1000=6WB mode   Free fields only
-1001=6WB mode   Adaptive
+68=Settings
 1002=6WB mode   Priority
 1010=Sign   On
 1011=Sign   Off
@@ -82,3 +81,14 @@
 1374=HUD projection   F20/F30
 1375=HUD projection   F10/F15
 1376=HUD projection   Off
+1380=SpeedCam 0.7.15 · ID6 Light / GPS MOST
+1381=© 2026 meistertechnoid
+1382=License: PolyForm Noncommercial 1.0.0
+1383=Free of charge. Selling is not permitted.
+1384=If you paid for it, you were scammed.
+1385=Source: github.com/meistertechnoid/SpeedCams
+1386=NBT-AAD © 2026 nanaisu
+1387=github.com/Sq00ky/Supra-iDrive6-Android-Auto
+1388=Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD
+1389=Database: OpenSpeedcam / © OpenStreetMap contributors (ODbL 1.0)
+1390=Sound: wyzowl/sfx-kit (CC0 1.0)

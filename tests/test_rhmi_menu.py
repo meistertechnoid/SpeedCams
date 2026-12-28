@@ -58,9 +58,9 @@ def handlers_from_source():
                             1406, 1438, 1439, 1440, 1441, 1407,
                             1442, 1443, 1444, 1445, 1446, 1447, 1448,
                             1408, 1409, 1410, 1411], pref_actions
-    assert display_sets == ([(0, v) for v in range(3)] + [(11, v) for v in range(3)] +
+    assert display_sets == ([(11, v) for v in range(3)] +
                             [(12, v) for v in range(3)]), display_sets
-    assert display_actions == list(range(1412, 1421)), display_actions
+    assert display_actions == list(range(1415, 1421)), display_actions
     assert 'testControl' not in src and 'soundTest' not in src and 'display::Request' not in src
     handlers = set(output_actions) | set(pref_actions) | set(display_actions) | set(callback_actions)
     if 'appStop' in src:
@@ -69,6 +69,12 @@ def handlers_from_source():
     if 'appStart' in src:
         assert 'addHandler(836,start)' in src or 'addHandler(836, start)' in src
         handlers.add(836)
+    if 'aboutNoop' in src:
+        assert re.search(r'addHandler\(1450\s*,\s*\w+\)', src), 1450
+        handlers.add(1450)
+    if 'modePriorityToggle' in src:
+        assert re.search(r'addHandler\(1412\s*,\s*\w+\)', src), 1412
+        handlers.add(1412)
     for action, name in ((837, 'dbBuiltin'), (838, 'dbUpdate'), (839, 'dbDelete')):
         if name in src:
             assert re.search(r'addHandler\(%d\s*,\s*\w+\)' % action, src), action
@@ -358,6 +364,12 @@ def main():
     assert sixwb_buttons.get(842) == 743, sixwb_buttons
     assert sixwb_buttons.get(843) == 744, sixwb_buttons
     assert sixwb_buttons.get(844) == 745, sixwb_buttons
+    mode_check = states[14].find("components/checkbox[@id='2012']")
+    assert mode_check is not None and mode_check.get('action') == '1412', mode_check
+    assert mode_check.get('model') == '3112' and mode_check.get('textModel') == '3072', mode_check
+    assert models[3072].tag == 'textIdModel' and int(models[3072].get('textId')) == 1002
+    assert 3073 not in models and 3074 not in models and 3113 not in models and 3114 not in models
+    assert states[14].find("components/radiobutton[@id='2012']") is None
     assert models[741].tag == 'textIdModel' and int(models[741].get('textId')) == 1350
     assert models[743].tag == 'textIdModel' and int(models[743].get('textId')) == 1360
     assert models[744].tag == 'textIdModel' and int(models[744].get('textId')) == 1369
@@ -393,21 +405,23 @@ def main():
                      for c in st.find('components') if c.tag == 'checkbox'}
     new_check_actions = {1442: 3146, 1443: 3148, 1444: 3150, 1445: 3152,
                          1446: 3154, 1447: 3156, 1448: 3158}
-    assert check_actions == {1406: 3106, 1438: 3138, 1439: 3139,
+    assert check_actions == {1406: 3106, 1412: 3112, 1438: 3138, 1439: 3139,
                              1440: 3140, 1441: 3141, 1407: 3107, **new_check_actions}, check_actions
-    expected_radio_actions = (set(range(1400, 1421)) | set(range(1438, 1442))) - set(check_actions)
+    expected_radio_actions = ((set(range(1400, 1421)) - {1413, 1414}) |
+                              set(range(1438, 1442))) - set(check_actions)
     assert set(radio_actions) == expected_radio_actions, sorted(radio_actions)
-    expected_bool_models = (set(range(3100, 3121)) | set(range(3138, 3142)) |
+    expected_bool_models = ((set(range(3100, 3121)) - {3113, 3114}) |
+                            set(range(3138, 3142)) |
                             set(new_check_actions.values())) - set(check_actions.values())
     assert set(radio_actions.values()) == expected_bool_models, sorted(radio_actions.values())
     radio_texts = {int(c.get('textModel')) for st in states.values()
                    for c in st.find('components') if c.tag in ('radiobutton', 'checkbox')}
     new_text_models = {3147, 3149, 3151, 3153, 3155, 3157, 3159}
-    expected_radio_texts = set(range(3060, 3081)) | set(range(3142, 3146)) | new_text_models
+    expected_radio_texts = (set(range(3060, 3081)) - {3073, 3074}) | set(range(3142, 3146)) | new_text_models
     assert radio_texts == expected_radio_texts, sorted(radio_texts)
     for mid in sorted(expected_radio_texts):
         assert models[mid].tag == 'textIdModel', 'missing radio text model %d' % mid
-    for mid in range(3100, 3121):
+    for mid in list(range(3100, 3113)) + list(range(3115, 3121)):
         assert models[mid].tag == 'raBoolModel', 'missing bool model %d' % mid
     for mid in range(3138, 3142):
         assert models[mid].tag == 'raBoolModel', 'missing bool model %d' % mid
@@ -454,8 +468,50 @@ def main():
     def state_props(sid):
         return {int(p.get('id')): p.get('value') for p in states[sid].findall('./properties/property')}
     wide_states = {sid for sid in states if state_props(sid).get(24) == '3'}
-    assert wide_states == {10, 12, 13, 14, 15, 16, 17, 18, 50}, sorted(wide_states)
+    assert wide_states == {10, 12, 13, 14, 15, 16, 17, 18, 19, 50}, sorted(wide_states)
     assert 24 not in state_props(11), state_props(11)
+    # About page: one static scrollable list of localized license/credit lines.
+    about_components = list(states[18].find('components'))
+    about_ids = [int(c.get('id')) for c in about_components]
+    about_models = [int(c.get('model')) for c in about_components]
+    about_actions = [int(c.get('action', -1)) for c in about_components]
+    assert all(c.tag == 'button' for c in about_components)
+    assert about_ids == [912, 913, 960, 961, 962, 963, 964, 965, 966, 967, 968], about_ids
+    assert about_models == [212, 213, 229, 230, 231, 232, 233, 234, 235, 236, 237], about_models
+    assert about_actions == [1450] * 11, about_actions
+    for mid, tid in zip(about_models, range(1380, 1391)):
+        assert models[mid].tag == 'textIdModel' and int(models[mid].get('textId')) == tid, (mid, tid)
+    for lang, path in (('ru', 'menu030.txt'), ('en', 'menu030_en.txt'), ('de', 'menu030_de.txt')):
+        about_text = (ROOT / 'rhmiapp' / path).read_text('utf8')
+        for tid in range(1380, 1391):
+            assert ('%d=' % tid) in about_text, (lang, tid)
+        assert 'Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD' in about_text, lang
+        assert 'wyzowl/sfx-kit (CC0 1.0)' in about_text, lang
+        assert 'OpenSpeedcam / © OpenStreetMap contributors (ODbL 1.0)' in about_text, lang
+        assert 'RadarBase' not in about_text and 'st1ng' not in about_text, lang
+    assert 'aboutNoop' in menu_src and 'aboutShown' not in menu_src and 'aboutPage' not in menu_src
+    assert not (ROOT / 'rhmiapp/about_text.hpp').exists()
+    # Main menu order: nearest, motion, settings, database, diagnostics, about.
+    menu_buttons = [(int(c.get('action')), int(c.get('model')))
+                    for c in states[10].find('components') if c.tag == 'button']
+    assert menu_buttons == [(20, 40), (21, 41), (28, 48),
+                            (25, 45), (26, 46), (27, 47)], menu_buttons
+    # Settings submenu order: warnings, cluster, overlay, sound.
+    settings_buttons = [(int(c.get('action')), int(c.get('model')))
+                        for c in states[19].find('components') if c.tag == 'button']
+    assert settings_buttons == [(22, 42), (23, 43), (831, 731), (24, 44)], settings_buttons
+    assert int(models[48].get('textId')) == 68 and texts[68] == 'Настройки'
+    assert '68=Settings' in (ROOT / 'rhmiapp/menu030_en.txt').read_text('utf8')
+    assert '68=Einstellungen' in (ROOT / 'rhmiapp/menu030_de.txt').read_text('utf8')
+    # Warnings page: distance radios are sorted 300 / 500 (default) / 1000.
+    warning_radios = [(int(c.get('action')), int(c.get('textModel')))
+                      for c in states[13].find('components') if c.tag == 'radiobutton']
+    assert warning_radios[:3] == [(1402, 3062), (1400, 3060), (1401, 3061)], warning_radios
+    # Overlay page: Size and Opacity radios keep the default in the middle.
+    overlay_radios = [(int(c.get('action')), int(c.get('textModel')))
+                      for c in states[50].find('components') if c.tag == 'radiobutton']
+    assert overlay_radios == [(1416, 3076), (1415, 3075), (1417, 3077),
+                              (1419, 3079), (1418, 3078), (1420, 3080)], overlay_radios
     print('test_rhmi_menu: XML, handlers and texts agree (%d actions, %d models, %d states)' %
           (len(actions), len(models), len(states)))
     return 0

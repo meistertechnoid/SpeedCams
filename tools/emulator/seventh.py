@@ -244,68 +244,78 @@ def main():
                 time.sleep(1)
                 capture('opened')
                 if args.menu_test:
-                    for idx in range(9):
-                        if idx: press('RIGHT')
+                    # Main menu: nearest cameras, motion/GPS, settings, database, diagnostics, about.
+                    press('PRESS'); time.sleep(.6); capture('page0')
+                    press('BACK'); capture('return0'); time.sleep(.4)
+                    press('RIGHT'); press('PRESS'); time.sleep(.6); capture('page1')
+                    press('BACK'); capture('return1'); time.sleep(.6)
+                    # Settings submenu: warnings, cluster, overlay, sound.
+                    press('RIGHT'); press('PRESS'); time.sleep(.6); capture('page2')
+                    # Warnings page.
+                    press('PRESS'); time.sleep(.6); capture('page_warnings')
+                    press('PRESS'); capture('changed_a2'); press('PRESS')
+                    press('RIGHT'); press('PRESS'); capture('distance_300')
+                    press('RIGHT'); press('PRESS'); capture('distance_500')
+                    press('RIGHT'); press('PRESS'); capture('distance_1000')
+                    for name in ('threshold_1','threshold_10','threshold_20'):
+                        press('RIGHT')
                         press('PRESS')
-                        time.sleep(.6)
-                        capture('page%d'%idx)
-                        if idx in (2,3,4,8):
-                            press('PRESS')
-                            capture('changed_a%d'%idx)
-                            press('PRESS')
-                        if idx==2:
-                            press('RIGHT')
-                            press('PRESS')
-                            capture('distance_500')
-                            press('RIGHT')
-                            press('PRESS')
-                            capture('distance_1000')
-                            press('RIGHT')
-                            press('PRESS')
-                            capture('distance_300')
-                            for name in ('threshold_1','threshold_10','threshold_20'):
-                                press('RIGHT')
-                                press('PRESS')
-                                capture(name)
-                            press('RIGHT')
-                            press('PRESS')
-                            capture('filter_off')
-                            press('PRESS')
-                            capture('filter_on')
-                            # Only stationary and "other hazards" exist in the
-                            # seeded user DB, so hidden rows are skipped.
-                            press('RIGHT')
-                            press('PRESS')
-                            capture('filter_new_on')
-                            press('PRESS')
-                            capture('filter_new_off')
-                        if idx==5:
-                            press('PRESS')
-                            time.sleep(2.5)
-                            capture('db_updated')
-                            press('RIGHT')
-                            press('PRESS')
-                            time.sleep(10)
-                            capture('db_builtin')
-                            press('RIGHT')
-                            press('PRESS')
-                            time.sleep(.6)
-                            capture('db_delete_confirm')
-                        press('BACK')
-                        capture('return%d'%idx)
-                        time.sleep(.4)
-                # After the built-in database replaced the two-record user DB,
-                # reopen the warnings page and verify its rows were rebuilt.
-                for _ in range(6):
-                    press('LEFT')
-                press('PRESS')
-                time.sleep(.8)
-                capture('filter_rows_rebuilt')
-                press('BACK')
-                time.sleep(.4)
-                press('BACK')
-                time.sleep(2)
-                capture('back')
+                        capture(name)
+                    press('RIGHT')
+                    press('PRESS')
+                    capture('filter_off')
+                    press('PRESS')
+                    capture('filter_on')
+                    # Only stationary and "other hazards" exist in the
+                    # seeded user DB, so hidden rows are skipped.
+                    press('RIGHT')
+                    press('PRESS')
+                    capture('filter_new_on')
+                    press('PRESS')
+                    capture('filter_new_off')
+                    press('BACK'); capture('return_warnings'); time.sleep(.4)
+                    # Cluster page.
+                    press('RIGHT'); press('PRESS'); time.sleep(.6); capture('page3')
+                    press('PRESS'); capture('changed_a3'); press('PRESS')
+                    press('BACK'); capture('return3'); time.sleep(.4)
+                    # Overlay page.
+                    press('RIGHT'); press('PRESS'); time.sleep(.6); capture('page_overlay')
+                    press('PRESS'); capture('changed_a8'); press('PRESS')
+                    press('BACK'); capture('return_overlay'); time.sleep(.4)
+                    # Sound page.
+                    press('RIGHT'); press('PRESS'); time.sleep(.6); capture('page4')
+                    press('PRESS'); capture('changed_a4'); press('PRESS')
+                    press('BACK'); capture('return4'); time.sleep(.4)
+                    # Back to the main menu; focus remains on Settings.
+                    press('BACK'); capture('return_settings'); time.sleep(.4)
+                    # Database page.
+                    press('RIGHT'); press('PRESS'); time.sleep(.6); capture('page5')
+                    press('PRESS')
+                    time.sleep(2.5)
+                    capture('db_updated')
+                    press('RIGHT'); press('PRESS')
+                    time.sleep(10)
+                    capture('db_builtin')
+                    press('RIGHT'); press('PRESS')
+                    time.sleep(.6)
+                    capture('db_delete_confirm')
+                    press('BACK'); capture('return5'); time.sleep(.4)
+                    # Diagnostics and about pages.
+                    press('RIGHT'); press('PRESS'); time.sleep(.6); capture('page6')
+                    press('BACK'); capture('return6'); time.sleep(.4)
+                    press('RIGHT'); press('PRESS'); time.sleep(.6); capture('page7')
+                    press('BACK'); capture('return7'); time.sleep(.4)
+                    # After the built-in database replaced the two-record user
+                    # DB, reopen warnings and verify its rows were rebuilt.
+                    for _ in range(3):
+                        press('LEFT')
+                    press('PRESS'); time.sleep(.6)
+                    press('PRESS'); time.sleep(.8)
+                    capture('filter_rows_rebuilt')
+                    press('BACK'); time.sleep(.4)
+                    press('BACK'); time.sleep(.4)
+                    press('BACK'); time.sleep(2)
+                    capture('back')
                 import collections
                 rt.mux.tail = collections.deque(maxlen=16384)
                 rt.mux.u.sendall(b'cat /dev/shmem/SpeedCam.log\n')
@@ -330,9 +340,9 @@ def main():
                 checks['filter']=all(x in messages for x in ('filter mask=62','filter mask=63','filter mask=4159'))
                 checks['filter_rows']=all(x in messages for x in ('filter rows mask=0x1001','filter rows mask=0x1FD5'))
                 checks['display']='display option=6' in messages and 'saved=0' not in messages and 'saved=1' in messages
-                checks['visible']=all(('Sending VISIBLE=1 event to %d '%i) in log for i in list(range(10,19))+[50])
+                checks['visible']=all(('Sending VISIBLE=1 event to %d '%i) in log for i in list(range(10,20))+[50])
                 checks['wide_screens']=(all(('Adding component (wideHmiState). RemoteId: 21.%d '%i) in log
-                                            for i in (10,12,13,14,15,16,17,18,50)) and
+                                            for i in (10,12,13,14,15,16,17,18,19,50)) and
                                         'Adding component (hmiState). RemoteId: 21.11 ' in log)
                 checks['no_test_states']=not any(('Sending VISIBLE=1 event to %d '%i) in log for i in (51,52))
                 checks['clean_renderer']='Unknown remote id' not in log

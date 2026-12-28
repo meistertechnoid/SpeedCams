@@ -281,7 +281,7 @@ int main(){
     stale.resolve(6000,0);
     assert(!stale.parked());
     Settings defaults;
-    assert(defaults.v[Overlay]==1 && defaults.v[Everywhere]==1 && defaults.v[Mode]==ModeAdaptive);
+    assert(defaults.v[Overlay]==1 && defaults.v[Everywhere]==1 && defaults.v[Mode]==ModeFree);
     assert(defaults.v[TypeScroll]==1 && defaults.v[ClusterType]==ClusterAuto &&
            defaults.v[ProjectionProfile]==ProjectionOff);
     assert(mask(s,false,false)==0);
@@ -308,7 +308,7 @@ int main(){
         f=fopen("build/display-legacy.txt","w"); assert(f);
         for(int i=0;i<17;i++) fprintf(f,"%u ",oldLegacy[i]); fclose(f);
         assert(migrated.loadFile("build/display-legacy.txt"));
-        assert(migrated.v[Mode]==ModeAdaptive && migrated.v[TypeOff]==1 && migrated.v[DistanceOff]==1);
+        assert(migrated.v[Mode]==ModeFree && migrated.v[TypeOff]==1 && migrated.v[DistanceOff]==1);
         assert(migrated.v[Overlay]==1 && migrated.v[Everywhere]==1);
         migrated.v[Mode]=ModeFree; migrated.v[DistanceOff]=0;
         assert(migrated.v[TypeScroll]==1);

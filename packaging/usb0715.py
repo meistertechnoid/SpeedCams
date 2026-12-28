@@ -62,7 +62,7 @@ plugin = ET.fromstring(xml).find('pluginApp')
 wide = {int(st.get('id')) for st in plugin.find('hmiStates')
         if any(int(p.get('id')) == 24 and p.get('value') == '3'
                for p in st.findall('./properties/property'))}
-if wide != {10, 12, 13, 14, 15, 16, 17, 18, 50}:
+if wide != {10, 12, 13, 14, 15, 16, 17, 18, 19, 50}:
     raise SystemExit(f'wide settings states are incomplete: {sorted(wide)}')
 action_ids = {int(a.get('id')) for a in plugin.find('actions')}
 if not set(range(1442, 1449)).issubset(action_ids):

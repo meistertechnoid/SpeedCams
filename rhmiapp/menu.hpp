@@ -170,10 +170,9 @@ static void syncControls() {
     setChecked(3158,(filter&(1u<<12))!=0); // other hazards
     syncCheckedGroup(volume,4,prefs::get(6));
 #ifdef SC_LIVE
-    static const unsigned mode[]={3112,3113,3114};
     static const unsigned size[]={3115,3116,3117};
     static const unsigned opacity[]={3118,3119,3120};
-    syncCheckedGroup(mode,3,output.v[display::Mode]);
+    setChecked(3112,output.v[display::Mode]==display::ModePriority);
     syncCheckedGroup(size,3,output.v[display::Size]);
     syncCheckedGroup(opacity,3,output.v[display::Opacity]);
 #endif
@@ -200,6 +199,17 @@ template<unsigned I,unsigned V> static bool displaySet(void*,const Parcel&) {
     options();
     return true;
 }
+static bool modePriorityToggle(void*,const Parcel&) {
+    if(!running || !app) return false;
+    const unsigned value=output.v[display::Mode]==display::ModePriority
+        ? display::ModeFree : display::ModePriority;
+    const bool ok=output.set(display::Mode,value);
+    scdiag::log("display option=%u value=%u saved=%d",display::Mode,output.v[display::Mode],ok?1:0);
+    syncDisplay();
+    syncControls();
+    options();
+    return true;
+}
 static bool appStop(void*,const Parcel&) {
     if(!running || !app) return false;
     const bool ok=gps::stopDaemon();
@@ -210,6 +220,9 @@ static bool appStart(void*,const Parcel&) {
     if(!running || !app) return false;
     const bool ok=gps::startDaemon();
     scdiag::log("menu app start ok=%d",ok?1:0);
+    return true;
+}
+static bool aboutNoop(void*,const Parcel&) {
     return true;
 }
 static bool dbBusy() {
@@ -420,18 +433,22 @@ static void setup(PluginApp *self) {
         ActionDelegate d={self,outputs[i]};
         self->addHandler(outputActions[i],d);
     }
-    const Handler displaySets[]={displaySet<0,0>,displaySet<0,1>,displaySet<0,2>,
+    const Handler displaySets[]={
         displaySet<11,0>,displaySet<11,1>,displaySet<11,2>,
         displaySet<12,0>,displaySet<12,1>,displaySet<12,2>};
-    const unsigned displaySetActions[]={1412,1413,1414,1415,1416,1417,1418,1419,1420};
+    const unsigned displaySetActions[]={1415,1416,1417,1418,1419,1420};
     for(unsigned i=0;i<sizeof(displaySets)/sizeof(displaySets[0]);i++) {
         ActionDelegate d={self,displaySets[i]};
         self->addHandler(displaySetActions[i],d);
     }
+    ActionDelegate modePriority={self,modePriorityToggle};
+    self->addHandler(1412,modePriority);
     ActionDelegate stop={self,appStop};
     self->addHandler(835,stop);
     ActionDelegate start={self,appStart};
     self->addHandler(836,start);
+    ActionDelegate about={self,aboutNoop};
+    self->addHandler(1450,about);
     ActionDelegate dbBuiltinHandler={self,dbBuiltin};
     self->addHandler(837,dbBuiltinHandler);
     ActionDelegate dbUpdateHandler={self,dbUpdate};
@@ -465,15 +482,11 @@ static void start() {
     output.load(); syncDisplay(); syncControls(); syncDisplayRows(); syncFilterRows(); syncHudStatusLine();
     line(207,T("База не подключена","Database not connected","Datenbank nicht verbunden"));
     line(208,T("Обнаружение камер отключено","Camera detection disabled","Kameraerkennung aus"));
-    line(212,"SpeedCam 0.7.15");
-    line(213,T("ID6 Light   /   GPS MOST","ID6 Light   /   GPS MOST","ID6 Light   /   GPS MOST"));
     line(209,T("Лог   /dev/shmem/SpeedCam.log","Log   /dev/shmem/SpeedCam.log","Log   /dev/shmem/SpeedCam.log"));
 #else
     line(207,T("Демонстрационная база","Demo database","Demo-Datenbank"));
     line(208,T("Камера 60 км/ч и участок 80 км/ч","Camera 60 km/h and section 80 km/h","Kamera 60 km/h und Abschnitt 80 km/h"));
     line(209,T("Лог   /dev/shmem/SpeedCam.log","Log   /dev/shmem/SpeedCam.log","Log   /dev/shmem/SpeedCam.log"));
-    line(212,"SpeedCam 0.3.0");
-    line(213,T("ID6 Light   /   Демонстрация","ID6 Light   /   Demo","ID6 Light   /   Demo"));
 #endif
 }
 #ifdef SC_LIVE
