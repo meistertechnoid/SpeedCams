@@ -25,8 +25,12 @@ int main() {
         const Raster bmp = wb::cameraSignBitmap(limit, 42);
         assert(bmp.width == 42 && bmp.height == 42);
     }
-    const int types[] = {1, 2, 3, 4, 5};
+    const int types[] = {1, 2, 3, 4, 5, 7, 62, 64, 200, 201, 202, 203};
     for (unsigned ti = 0; ti < sizeof(types) / sizeof(types[0]); ++ti) for (int rear = 0; rear <= 1; ++rear) {
+        const bool legacy = types[ti] >= 1 && types[ti] <= 5;
+        const int boxSize = legacy ? wb::LegacyClusterIconSize : wb::ClusterIconSize;
+        const int boxX = legacy ? wb::LegacyClusterIconX : wb::ClusterIconX;
+        const int boxY = legacy ? wb::LegacyClusterIconY : wb::ClusterIconY;
         const Picture p = wb::cameraPicture(types[ti], rear != 0);
         assert(!p.empty());
         for (size_t i = 0; i < p.size(); ++i) assert(p[i].poly.pts.size() >= 3);
@@ -40,27 +44,48 @@ int main() {
             assert(icon[i].poly.type == kPolygon);
             assert(icon[i].poly.pts.size() >= 3 && icon[i].poly.pts.size() <= kMaxPoints);
             const uint8_t colour = icon[i].colour;
-            // Verified 6WB palette roles: 11 accent, 4 light, 9 black backplate/cut-outs, 2 secondary.
+            // Verified 6WB palette roles: 11 accent, 4 light, 9 black (cut-outs/legacy backplate), 2 secondary.
             assert(colour == 2 || colour == 4 || colour == 9 || colour == 11);
             assert(colour != 0); // transparent index cannot erase
             if (colour != 9 && !ink[colour]) { ink[colour] = true; ++inkCount; }
+            int pMinX = 9999, pMaxX = -1, pMinY = 9999, pMaxY = -1;
             for (size_t j = 0; j < icon[i].poly.pts.size(); ++j) {
                 const Point& pt = icon[i].poly.pts[j];
-                assert(pt.x >= wb::ClusterIconX && pt.x <= wb::ClusterIconX + wb::ClusterIconSize);
-                assert(pt.y >= wb::ClusterIconY && pt.y <= wb::ClusterIconY + wb::ClusterIconSize);
+                assert(pt.x >= boxX && pt.x <= boxX + boxSize);
+                assert(pt.y >= boxY && pt.y <= boxY + boxSize);
                 if (pt.x < minX) minX = pt.x;
                 if (pt.x > maxX) maxX = pt.x;
                 if (pt.y < minY) minY = pt.y;
                 if (pt.y > maxY) maxY = pt.y;
+                if (pt.x < pMinX) pMinX = pt.x;
+                if (pt.x > pMaxX) pMaxX = pt.x;
+                if (pt.y < pMinY) pMinY = pt.y;
+                if (pt.y > pMaxY) pMaxY = pt.y;
+            }
+            // The clean 128px icons have no opaque background backplate; the legacy
+            // 150px kinds 1-5 keep the original black backplate.
+            if (colour == 9 && !legacy) {
+                const long long w = pMaxX - pMinX + 1, h = pMaxY - pMinY + 1;
+                assert(w * h < (long long)wb::ClusterIconSize * wb::ClusterIconSize * 3 / 4);
             }
         }
-        assert(wb::ClusterIconSize == 150 && wb::ClusterIconX == 35 && wb::ClusterIconY == 4);
-        assert(minX >= 35 && maxX <= 185 && maxY - minY >= 140);
+        assert(wb::ClusterIconSize == 128 && wb::ClusterIconX == 46 && wb::ClusterIconY == 15);
+        assert(wb::LegacyClusterIconSize == 150 && wb::LegacyClusterIconX == 35 && wb::LegacyClusterIconY == 4);
+        assert(minX >= boxX && maxX <= boxX + boxSize && minY >= boxY && maxY <= boxY + boxSize);
+        assert((maxX - minX >= 100 || maxY - minY >= 100) && maxX - minX >= 24 && maxY - minY >= 24);
         assert(inkCount >= 1 && inkCount <= 3);
     }
     Picture noIcon;
     assert(!wb::clusterIcon(999, noIcon));
     assert(!wb::clusterIcon(106, noIcon));
+    // New OpenSpeedcam hazard categories have vector cluster icons.
+    const int newTypes[] = {7, 62, 64, 200, 201, 202, 203};
+    for (unsigned ti = 0; ti < sizeof(newTypes) / sizeof(newTypes[0]); ++ti) {
+        Picture icon;
+        assert(wb::clusterIcon(newTypes[ti], icon));
+        assert(!icon.empty());
+        assert(std::strcmp(nbt::cameras::kindRu(newTypes[ti]), "Камера") != 0);
+    }
     Config cfg = config();
     // New average-speed kinds write the full type name into 0x1A, show the known
     // limit sign and reuse the existing average-speed section vector icon.
