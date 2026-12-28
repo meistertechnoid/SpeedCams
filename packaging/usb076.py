@@ -11,11 +11,8 @@ from package import crc
 here = Path(__file__).resolve().parent
 root = here.parent
 bundle = root / 'build/SpeedCam'
-full = root / 'build/SpeedCam-full'
 if not bundle.is_dir():
     raise SystemExit('Build the production bundle first: python -B tools/build/build.py')
-if not full.is_dir():
-    raise SystemExit('Build SpeedCam-full before packaging')
 
 plugin_files = [
     'libSpeedCam.so',
@@ -69,9 +66,6 @@ spec.loader.exec_module(mod)
 bid = mod.build_id().encode()
 if bid not in data['plugin/libSpeedCam.so'] or bid not in data['nbt-speedcamsd']:
     raise SystemExit('shared build ID is missing from the binaries')
-for name in ('libSpeedCam.so', 'nbt-speedcamsd'):
-    if bid not in (full / name).read_bytes():
-        raise SystemExit('SpeedCam-full build ID does not match: ' + name)
 
 # The 0.7.6 release keeps the verified 0.7.0 database (13.12.2026, 79714 points).
 # It is in the verified 0.7.0 archive; fall back to the verified working copy.

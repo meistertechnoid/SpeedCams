@@ -96,14 +96,27 @@ def warm_pixels(rows):
 
 
 def main():
-    expected = ({55000} | set(UI_ICONS) | set(range(55002, 55015)) | set(range(55020, 55025)))
+    expected = ({55000} | set(UI_ICONS) | set(range(55002, 55015)) | set(range(55020, 55025)) |
+                set(range(55044, 55051)))
     actual = {int(p.stem) for p in ICONS.glob('*.png')}
     assert actual == expected, 'unexpected icon set: %s' % sorted(actual ^ expected)
 
-    # Camera icons must remain the exact RadarBase avatars (no redraw in this release).
+    # Original camera icons must remain exact RadarBase avatars.
     for kind, icon_id in ((1, 55020), (2, 55021), (3, 55022), (4, 55023), (5, 55024)):
         avatar = AVATARS / ('type-%d.png' % kind)
         assert (ICONS / ('%d.png' % icon_id)).read_bytes() == avatar.read_bytes(), icon_id
+    # New hazard icons: official RadarBase avatars or generated RadarBase-style sources.
+    CUSTOM = ROOT / 'assets' / 'radarbase' / 'custom'
+    for icon_id, source in (
+            (55044, AVATARS / 'type-7.png'), (55045, CUSTOM / 'kind-200.png'),
+            (55046, AVATARS / 'type-64.png'), (55047, AVATARS / 'type-62.png'),
+            (55048, CUSTOM / 'kind-201.png'), (55049, CUSTOM / 'kind-202.png'),
+            (55050, AVATARS / 'type-0.png')):
+        assert source.exists(), source
+        assert (ICONS / ('%d.png' % icon_id)).read_bytes() == source.read_bytes(), icon_id
+        w, h, rows = decode_png(ICONS / ('%d.png' % icon_id))
+        assert (w, h) == (90, 90), (icon_id, w, h)
+        assert pixel(rows, 0, 0)[3] == 0 and pixel(rows, 45, 45)[3] == 255, icon_id
     # Speed-limit signs are unchanged 96x96 resources.
     for icon_id in range(55002, 55015):
         w, h, _ = decode_png(ICONS / ('%d.png' % icon_id))
@@ -132,7 +145,7 @@ def main():
             assert pixel(rows, 95, 24)[3] > 200, 'caption plaque centre must be opaque'
         if icon_id == 55042:
             assert pixel(rows, 2, 24)[3] == 0, 'single caption horizontal margin must stay transparent'
-    print('icon check OK: %d UI icons, camera icons equal RadarBase avatars' % len(UI_ICONS))
+    print('icon check OK: %d UI icons, 12 camera/hazard icons' % len(UI_ICONS))
 
 
 if __name__ == '__main__':

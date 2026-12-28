@@ -14,6 +14,11 @@ int main(){
     prefs::load();
     assert(prefs::get(2)==2);
     assert(prefs::get(3)==0 && prefs::filterMask()==0x3Fu);
+    assert((prefs::filterMask()&0x1FC0u)==0u); // seven new types are off by default
+    prefs::toggleFilter(6); assert(prefs::filterMask()==0x7Fu);
+    prefs::toggleFilter(6); assert(prefs::filterMask()==0x3Fu);
+    prefs::toggleFilter(12); assert(prefs::filterMask()==0x103Fu);
+    prefs::toggleFilter(12); assert(prefs::filterMask()==0x3Fu);
     prefs::toggleFilter(0); assert(prefs::filterMask()==0x3Eu && prefs::get(3)==0);
     prefs::setFilterMask(0x01u); assert(prefs::filterMask()==0x01u && prefs::get(3)==1);
     prefs::setFilterMask(0x28u); assert(prefs::filterMask()==0x28u && prefs::get(3)==2);
@@ -61,6 +66,17 @@ int main(){
     prefs::load();
     assert(prefs::get(1)==2 && prefs::filterMask()==0x14u);
     prefs::set(1,0);
+    prefs::setFilterMask(0x1FFFu);
+    prefs::load();
+    assert(prefs::filterMask()==0x1FFFu);
+    prefs::setFilterMask(0x1234u);
+    prefs::load();
+    assert(prefs::filterMask()==0x1234u);
+    // Old SC2 files with an explicit F line remain six-bit compatible.
+    remove("ram");
+    FILE *f=fopen("options","w"); fprintf(f,"SC2 32%cF 63%c",10,10); fclose(f);
+    prefs::load();
+    assert(prefs::filterMask()==0x3Fu);
     prefs::setFilterMask(0x3Fu);
 }
 """

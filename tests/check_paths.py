@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Regression check for SpeedCam paths (host-only, no QNX).
 
-Runtime daemon/database paths must be /opt/speedcam; settings and display stay in
-/var/opt/SpeedCam. Old paths are allowed only in prose, migration checks, rollback
-and archived instructions.
+Runtime daemon and built-in database paths must be /opt/speedcam; settings,
+display and the user-managed USB database stay in /var/opt/SpeedCam. Old daemon
+paths are allowed only in prose, migration checks, rollback and archived
+instructions.
 """
 import re
 import sys
@@ -38,11 +39,16 @@ def check_runtime_files():
             assert bad not in text, f'{name}: obsolete path {bad}'
         assert not has_old_upper(text), f'{name}: obsolete case-sensitive path {OLD_UPPER}'
 
+    camera_db = read('daemon/cameras/camera_database.cpp')
+    assert DATABASE in camera_db and OLD_DATABASE in camera_db, 'camera_database.cpp paths changed'
+
     for name in ('tools/emulator/seventh.py', 'tools/emulator/gps_scenario.py'):
         text = read(name)
         assert '/opt/speedcam' in text, f'{name}: missing /opt/speedcam install path'
-        for bad in (OLD_DAEMON, OLD_DATABASE):
-            assert bad not in text, f'{name}: obsolete daemon/database path {bad}'
+        assert OLD_DAEMON not in text, f'{name}: obsolete daemon path {OLD_DAEMON}'
+        # The built-in database is /opt/speedcam/cameras.txt; the user import path
+        # /var/opt/SpeedCam/cameras.txt is intentional since 0.7.12.
+        assert DATABASE in text or name.endswith('gps_scenario.py'), f'{name}: built-in database path missing'
         # The USB logger test intentionally uses /var/opt/SpeedCam/umassTest.
         for line_no, line in enumerate(text.splitlines(), 1):
             if has_old_upper(line):
@@ -113,8 +119,8 @@ def check_packager(path, version):
 
 def main():
     check_runtime_files()
-    # 0.6.1 and 0.6.2 instructions and packagers.
-    for version in ('0.6.1', '0.6.2'):
+    # 0.6.1, 0.6.2 and current 0.7.13 instructions and packagers.
+    for version in ('0.6.1', '0.6.2', '0.7.11', '0.7.12', '0.7.13', '0.7.14', '0.7.15'):
         manual = ROOT / f'packaging/manual{version.replace(".", "")}.in'
         update = ROOT / f'packaging/UPDATE-{version}.md'
         usb = ROOT / f'packaging/usb{version.replace(".", "")}.py'

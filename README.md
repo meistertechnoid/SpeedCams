@@ -1,5 +1,13 @@
 # nbt-speedcams
 
+[SpeedCam 0.7.15 — исправление автоопределения 6WB/6WA, USB](docs/usb-0.7.15.md) · [Обновление с 0.7.14](packaging/UPDATE-0.7.15.md) · [0.7.14](docs/usb-0.7.14.md) · [План 6WA и HUD](docs/plan-6wa-hud.md)
+
+[SpeedCam 0.7.13 · обновление базы камер и установщик, USB](docs/usb-0.7.13.md) · [Обновление с 0.7.12](packaging/UPDATE-0.7.13.md) · [План 0.7.13](docs/plan-0.7.13.md)
+
+[SpeedCam 0.7.12 · новые типы камер и база 21.12.2026, USB](docs/usb-0.7.12.md) · [Обновление с 0.7.11](packaging/UPDATE-0.7.12.md) · [План 0.7.12](docs/plan-0.7.12.md)
+
+[SpeedCam 0.7.11 · полноэкранные настройки, USB](docs/usb-0.7.11.md) · [Обновление с 0.7.10](packaging/UPDATE-0.7.11.md) · [План 0.7.11](docs/plan-0.7.11.md)
+
 [SpeedCam 0.7.10 · завершение плана, USB](docs/usb-0.7.10.md) · [Обновление с 0.7.9](packaging/UPDATE-0.7.10.md) · [План 0.7.10](docs/plan-0.7.10.md)
 
 [SpeedCam 0.7.9 · чистые страницы меню, USB](docs/usb-0.7.9.md) · [Обновление с 0.7.8](packaging/UPDATE-0.7.9.md) · [План 0.7.9](docs/plan-0.7.9.md)
@@ -87,7 +95,7 @@ python -B tools/build/build.py
 python -B tools/emulator/test.py
 ~~~
 
-Пакет из пяти файлов попадёт в build/SpeedCam. В CLion открой корневой CMakeLists.txt и выбери SpeedCam или emulator-test. Обе цели запускают те же Python-сценарии. Сборка не читает id6_clear.
+Единая сборка со всем необходимым попадёт в `build/SpeedCam`: плагин, демон, база камер, `bell.wav`, ресурсы, `BUILD.txt` и `SHA256SUMS`. В CLion открой корневой CMakeLists.txt и выбери SpeedCam или emulator-test. Обе цели запускают те же Python-сценарии. Сборка не читает id6_clear.
 
 ## Проверка
 

@@ -11,7 +11,6 @@ from package import crc
 here = Path(__file__).resolve().parent
 root = here.parent
 bundle = root / 'build/SpeedCam'
-full = root / 'build/SpeedCam-full'
 if not bundle.is_dir():
     raise SystemExit('Build the production bundle first: python -B tools/build/build.py')
 

@@ -44,9 +44,16 @@ def add_package(tree, package):
         tree.add('/plug/SpeedCam/' + name, mode, data, len(data))
     daemon = package / "nbt-speedcamsd"
     if daemon.exists():
-        database=(package.parent/"cameras.txt").read_bytes()
+        # Emulator tests may stage a test database/sound next to the plugin bundle;
+        # a standalone production folder has them inside the bundle itself.
+        db_path = package.parent / "cameras.txt"
+        if not db_path.is_file():
+            db_path = package / "cameras.txt"
+        database = db_path.read_bytes()
         tree.add("/plug/SpeedCam/cameras.txt",0o100644,database,len(database))
         sound = package.parent / "bell.wav"
+        if not sound.is_file():
+            sound = package / "bell.wav"
         if sound.is_file():
             sound_blob = sound.read_bytes()
             tree.add("/plug/SpeedCam/bell.wav", 0o100644, sound_blob, len(sound_blob))

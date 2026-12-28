@@ -87,7 +87,40 @@ def write_texts_db(path, camera_demo):
             texts.writestr(lang + ".txt", labels)
 
 
-def build(out, *, emulator_title=False, camera_demo=False, render_test=False, layout=None, trace=False, mismatch=False, recovery=False, gps=None, build_id_value=None):
+RUNTIME_FILES = (
+    "libSpeedCam.so",
+    "nbt-speedcamsd",
+    "SpeedCam.xml",
+    "SpeedCam.manifest",
+    "SpeedCam.pba",
+    "SpeedCam_ALL_Images.zip",
+    "SpeedCam_ALL_Texts.zip",
+    "cameras.txt",
+    "bell.wav",
+)
+
+
+def write_bundle_info(out, bid, version="0.7.15"):
+    """Write BUILD.txt and SHA256SUMS for the single self-contained production folder."""
+    out = Path(out)
+    lines = []
+    for name in RUNTIME_FILES:
+        path = out / name
+        if path.is_file():
+            lines.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}")
+    (out / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf8")
+    text = (
+        f"SpeedCam {version} — единая производственная сборка\n"
+        f"Build ID: {bid}\n"
+        "Содержимое: плагин, демон, база камер, звук и ресурсы.\n"
+        "Для установки на NBT копируйте файлы из этой папки целиком; "
+        "libSpeedCam.so и nbt-speedcamsd необходимо обновлять вместе.\n"
+        "Файлы: " + ", ".join(RUNTIME_FILES) + "\n"
+    )
+    (out / "BUILD.txt").write_text(text, encoding="utf8")
+
+
+def build(out, *, emulator_title=False, camera_demo=False, render_test=False, layout=None, trace=False, mismatch=False, recovery=False, gps=None, build_id_value=None, runtime_bundle=False):
     bid = build_id_value or build_id()
     build_flag = f'-DSC_BUILD_ID="{bid}"'
     flags = ['-DSPEEDCAM_RECOVERY_TEST'] if recovery else []
@@ -145,6 +178,10 @@ def build(out, *, emulator_title=False, camera_demo=False, render_test=False, la
     shutil.copyfile(RHMI / "SpeedCam.manifest", out / "SpeedCam.manifest")
     write_image_db(out / "SpeedCam_ALL_Images.zip")
     write_texts_db(out / "SpeedCam_ALL_Texts.zip", camera_demo)
+    if runtime_bundle:
+        shutil.copyfile(ROOT / "assets/database/cameras.txt", out / "cameras.txt")
+        shutil.copyfile(ROOT / "assets/sounds/bell.wav", out / "bell.wav")
+        write_bundle_info(out, bid)
 
 
 if __name__ == "__main__":
@@ -162,7 +199,7 @@ if __name__ == "__main__":
     elif args.dev:
         build(args.output_parent / "SpeedCam")
     else:
-        # Production bundle: SC_LIVE camera UI + daemon, patched menu entry and the
-        # standalone SpeedCam.pba used by the native tile registration in title.hpp.
+        # Single production bundle: SC_LIVE camera UI + daemon, patched menu entry,
+        # standalone SpeedCam.pba, database, sound, BUILD.txt and SHA256SUMS.
         build(args.output_parent / "SpeedCam", emulator_title=True, camera_demo=True,
-              layout=args.layout, gps='most')
+              layout=args.layout, gps='most', runtime_bundle=True)

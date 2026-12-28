@@ -56,4 +56,15 @@ assert 'SC_BUILD_ID' in gps and '0.7.1-20261219' not in gps
 build_src = (ROOT / 'tools/build/build.py').read_text('utf8')
 assert build_src.count('SC_BUILD_ID=') >= 3 or 'build_flag' in build_src
 assert 'build_flag' in build_src and '[build_flag' in build_src
+assert 'runtime_bundle=True' in build_src and 'SHA256SUMS' in build_src
+with tempfile.TemporaryDirectory() as td:
+    bundle = Path(td)
+    for name in mod.RUNTIME_FILES:
+        (bundle / name).write_bytes(('test:' + name).encode())
+    mod.write_bundle_info(bundle, 'test-build-id')
+    sums = (bundle / 'SHA256SUMS').read_text('utf8').splitlines()
+    assert len(sums) == len(mod.RUNTIME_FILES)
+    assert all(len(row.split()[0]) == 64 for row in sums)
+    info = (bundle / 'BUILD.txt').read_text('utf8')
+    assert 'Build ID: test-build-id' in info and 'cameras.txt' in info and 'bell.wav' in info
 print('build id OK:', h1[:16])
