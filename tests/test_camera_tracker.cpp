@@ -12,8 +12,24 @@ int main() {
     assert(parseCamera("4,60.651221,56.805247,1,80,1,24",c));
     assert(c.id==4 && c.lon==60.651221 && c.lat==56.805247 && c.type==1 && c.limit==80 && c.direction==24);
     assert(parseCamera("8,60.634961,56.797482,3,60,1,121",c) && c.type==3 && c.limit==60);
-    // OpenSpeedcam 106 is stationary_porst_dps; the internal kind is the RadarBase DPS post (2).
-    assert(parseCamera("193,43.922004,56.34565,106,40,1,174",c) && c.type==2 && c.limit==40);
+    // OpenSpeedcam coarse hazard codes 100..106 map to internal aggregate kinds.
+    assert(parseCamera("120,37.708481,55.643044,100,40,1,307",c) && c.type==KindDangerCrosswalk);
+    assert(parseCamera("13,34.424651,45.72851,101,60,1,3",c) && c.type==KindRoadSign && c.limit==60);
+    assert(parseCamera("107,37.764274,55.664768,102,20,1,55",c) && c.type==KindSpeedBump);
+    assert(parseCamera("869,41.025857,57.449521,103,40,1,100",c) && c.type==KindBadRoad);
+    assert(parseCamera("123,37.714562,55.65608,104,30,1,128",c) && c.type==KindDangerTurn);
+    assert(parseCamera("256,40.85194,46.062797,105,90,2,86",c) && c.type==KindDangerIntersection);
+    assert(parseCamera("193,43.922004,56.34565,106,40,1,174",c) && c.type==KindOtherDanger && c.limit==40);
+    assert(strcmp(kindRu(KindDangerCrosswalk),"Опасный пешеходный переход")==0);
+    assert(strcmp(kindRu(KindRoadSign),"Ограничение скорости / населённый пункт")==0);
+    assert(strcmp(kindRu(KindSpeedBump),"Лежачий полицейский")==0);
+    assert(strcmp(kindRu(KindBadRoad),"Плохая дорога / неровность")==0);
+    assert(strcmp(kindRu(KindDangerTurn),"Опасный поворот")==0);
+    assert(strcmp(kindRu(KindDangerIntersection),"Опасный перекрёсток")==0);
+    assert(strcmp(kindEn(KindOtherDanger),"Other road hazard")==0);
+    assert(strcmp(kindDe(KindBadRoad),"Schlechte Fahrbahn")==0);
+    assert(strcmp(kindShortRu(KindRoadSign),"Знак")==0);
+    assert(strcmp(kindShortRu(KindOtherDanger),"Опасность")==0);
     // Average-speed alerts: 41 calculation/start, 42 section exit, 43 intermediate.
     assert(parseCamera("41,60,56,41,80,1,180",c) && c.type==KindPairStart && c.limit==80);
     assert(parseCamera("42,60,56,42,60,1,180",c) && c.type==KindPairEnd && c.limit==60);
@@ -24,7 +40,7 @@ int main() {
     assert(strcmp(kindDe(KindPairEnd),"Kamera am Ausgang des Durchschnittsabschnitts")==0);
     assert(strcmp(kindShortRu(KindPairStart),"Расчёт")==0);
     assert(strcmp(kindShortRu(KindPairEnd),"Съезд")==0);
-    assert(parseCamera("1,60,56,101,0,0,0",c) && c.type==0);
+    assert(parseCamera("1,60,56,44,0,0,0",c) && c.type==0);
     assert(parseCamera(" 0, 60, 56, 1, 0, 0, // all",c) && !c.limit);
     assert(!parseCamera("1,60,56,1,60,1,",c));
     assert(!parseCamera("1,60,56,1,60,3,0",c));
@@ -54,7 +70,7 @@ int main() {
                  "5,5,0,101,0,0,0\n6,6,0,106,60,1,360\nbad row\n");
     for (int i=0;i<18000;++i) fprintf(file,"%d,10,41,1,80,0,0\n",100+i);
     fclose(file);
-    assert(db.reload(path) && db.records().size()==18005);
+    assert(db.reload(path) && db.records().size()==18006);
     f.lon=0; f.bearing=1;
     const int ranges[]={300,500,1000};
     for (int range:ranges) {
@@ -141,7 +157,7 @@ int main() {
         assert(list[0].id==101 && list[0].current && list[0].type==1 && list[0].metres>=63 && list[0].metres<=65);
         assert(list[0].limit==60 && list[0].group==1);
         assert(list[0].distance>=63 && list[0].distance<=65 && list[0].angle>=-1 && list[0].angle<=1);
-        assert(list[1].id==102 && !list[1].current && list[1].type==2 && list[1].limit==80);
+        assert(list[1].id==102 && !list[1].current && list[1].type==KindOtherDanger && list[1].limit==80);
         assert(list[2].group==2 && list[2].type==3 && list[2].limit==50 && list[2].limit2==40);
         assert(list[3].type==4 && list[3].limit==110);
         assert(list[4].type==5 && list[4].limit==0);
@@ -195,19 +211,26 @@ int main() {
         Tracker all;
         assert(all.update(db,avg,203,1000,FilterAll).type==KindPairStart);
     }
-    // Six filter categories are independent and all six together cover all kinds.
+    // Thirteen filter categories are independent; the legacy default mask keeps
+    // the original six and leaves the seven new hazard bits off.
     file=fopen(path,"w"); assert(file);
     fprintf(file,"401,30.001,55,1,60,0,0\n402,30.002,55,106,60,0,0\n"
                  "403,30.003,55,3,60,0,0\n404,30.004,55,4,60,0,0\n"
-                 "405,30.005,55,5,60,0,0\n406,30.006,55,41,60,0,0\n");
+                 "405,30.005,55,5,60,0,0\n406,30.006,55,41,60,0,0\n"
+                 "407,30.007,55,101,60,0,0\n408,30.008,55,100,60,0,0\n"
+                 "409,30.009,55,102,60,0,0\n410,30.010,55,103,60,0,0\n"
+                 "411,30.011,55,104,60,0,0\n412,30.012,55,105,60,0,0\n");
     fclose(file);
-    assert(db.reload(path) && db.records().size()==6);
+    assert(db.reload(path) && db.records().size()==12);
     {
         Fix allFix; allFix.time=300; allFix.bearing=90; allFix.lat=55; allFix.lon=30;
         struct Case { const char *want; unsigned mask; };
         const Case cases[]={
-            {"401",FilterStationary},{"402",FilterDpsPost},{"403",FilterRedLight},
-            {"404",FilterSection},{"405",FilterMobile},{"406",FilterAverage}};
+            {"401",FilterStationary},{"403",FilterRedLight},
+            {"404",FilterSection},{"405",FilterMobile},{"406",FilterAverage},
+            {"407",FilterRoadSign},{"408",FilterCrosswalk},{"409",FilterSpeedBump},
+            {"410",FilterBadRoad},{"411",FilterDangerTurn},{"412",FilterDangerIntersection},
+            {"402",FilterOtherDanger}};
         for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);++i) {
             Tracker tr;
             tr.update(db,allFix,300,1000,cases[i].mask);
@@ -216,9 +239,17 @@ int main() {
             for(size_t k=0;k<list.size();++k) if(list[k].id==(unsigned)atoi(cases[i].want)) found=true;
             assert(found && list.size()==1);
         }
+        Tracker noDps;
+        assert(!noDps.update(db,allFix,300,1000,FilterDpsPost).active());
+        assert(noDps.nearby().empty());
+        Tracker legacy;
+        legacy.update(db,allFix,300,1000,FilterLegacyAll);
+        // Legacy mask has only the original six bits, so 402 (OtherDanger) stays off.
+        assert(legacy.nearby().size()==5);
+        for(size_t k=0;k<legacy.nearby().size();++k) assert(legacy.nearby()[k].id!=402);
         Tracker every;
         every.update(db,allFix,300,1000,FilterAll);
-        assert(every.nearby().size()==6);
+        assert(every.nearby().size()==12);
     }
     assert(remove(path)==0);
     db.reload(path);

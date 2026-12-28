@@ -200,6 +200,8 @@ def main():
                     raise TimeoutError('No live counter model')
                 if args.gps:
                     rt.mux.u.sendall(b'P=/opt/hmi/ID5/data/ro/Plugins/SpeedCam; D=/opt/speedcam; mkdir -p $D; cp $P/cameras.txt $D/; cp $P/bell.wav $D/; cp $P/nbt-speedcamsd $D/; chmod 755 $D/nbt-speedcamsd; chmod 644 $D/bell.wav; ls -l $D\n')
+                    if args.menu_test and args.gps=='most':
+                        rt.mux.u.sendall(b'mkdir -p /var/opt/SpeedCam; rm -f /var/opt/SpeedCam/cameras.deleted; echo "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION // OpenSpeedcam 22-12-2026 10:00" > /var/opt/SpeedCam/cameras.txt; echo "1,30.0,55.0,1,60,1,90" >> /var/opt/SpeedCam/cameras.txt; echo "2,30.1,55.1,106,0,1,90" >> /var/opt/SpeedCam/cameras.txt\n')
                     if args.gps=='route':
                         rt.mux.u.sendall(b'mkdir -p /var/opt/SpeedCam/umassTest\n')
                     time.sleep(18)
@@ -270,9 +272,37 @@ def main():
                             capture('filter_off')
                             press('PRESS')
                             capture('filter_on')
+                            # Only stationary and "other hazards" exist in the
+                            # seeded user DB, so hidden rows are skipped.
+                            press('RIGHT')
+                            press('PRESS')
+                            capture('filter_new_on')
+                            press('PRESS')
+                            capture('filter_new_off')
+                        if idx==5:
+                            press('PRESS')
+                            time.sleep(2.5)
+                            capture('db_updated')
+                            press('RIGHT')
+                            press('PRESS')
+                            time.sleep(10)
+                            capture('db_builtin')
+                            press('RIGHT')
+                            press('PRESS')
+                            time.sleep(.6)
+                            capture('db_delete_confirm')
                         press('BACK')
                         capture('return%d'%idx)
                         time.sleep(.4)
+                # After the built-in database replaced the two-record user DB,
+                # reopen the warnings page and verify its rows were rebuilt.
+                for _ in range(6):
+                    press('LEFT')
+                press('PRESS')
+                time.sleep(.8)
+                capture('filter_rows_rebuilt')
+                press('BACK')
+                time.sleep(.4)
                 press('BACK')
                 time.sleep(2)
                 capture('back')
@@ -297,11 +327,27 @@ def main():
             if args.menu_test:
                 messages='\n'.join(events)
                 checks['actions']=all('option %d='%i in messages for i in [0,1,2,4,5])
-                checks['filter']='filter mask=62' in messages and 'filter mask=63' in messages
+                checks['filter']=all(x in messages for x in ('filter mask=62','filter mask=63','filter mask=4159'))
+                checks['filter_rows']=all(x in messages for x in ('filter rows mask=0x1001','filter rows mask=0x1FD5'))
                 checks['display']='display option=6' in messages and 'saved=0' not in messages and 'saved=1' in messages
                 checks['visible']=all(('Sending VISIBLE=1 event to %d '%i) in log for i in list(range(10,19))+[50])
+                checks['wide_screens']=(all(('Adding component (wideHmiState). RemoteId: 21.%d '%i) in log
+                                            for i in (10,12,13,14,15,16,17,18,50)) and
+                                        'Adding component (hmiState). RemoteId: 21.11 ' in log)
                 checks['no_test_states']=not any(('Sending VISIBLE=1 event to %d '%i) in log for i in (51,52))
                 checks['clean_renderer']='Unknown remote id' not in log
+                checks['db_newer']=all(x in messages for x in (
+                    'DB count=2 error=0 source=2', 'date=22-12-2026 10:00',
+                    'path=/var/opt/SpeedCam/cameras.txt'))
+                checks['db_update']=all(x in messages for x in (
+                    'menu db action=2 ok=1', 'DB op=2 start', 'DB op=2 result=8',
+                    'DB import action=2 result=8 reason=not_found'))
+                checks['db_builtin']=all(x in messages for x in (
+                    'menu db action=4 ok=1', 'DB op=4 start', 'DB op=4 result=2',
+                    'DB builtin path=/opt/speedcam/cameras.txt result=ok',
+                    'DB count=208190 error=0 source=1', 'date=21-12-2026 16:50'))
+                checks['db_delete_confirm']=all(x in messages for x in (
+                    'menu db delete confirm', 'db confirm=1'))
             if args.recovery_test:
                 messages='\n'.join(events)
                 checks.update(delayed='test-service-pending' in messages, saved='order copies=1' in messages,
@@ -313,7 +359,7 @@ def main():
                 checks['daemon']='daemon started' in status and bool(re.search('gps state=[12]',status))
                 if args.gps=='route':
                     checks['route']=bool(re.search('gps state=2.*gps state=1.*gps state=2',status))
-                    checks['usb']=all(x in status for x in ('create version=0.7.10','spawn=-1','GPS rx=', 'daemon started'))
+                    checks['usb']=all(x in status for x in ('create version=0.7.15','spawn=-1','GPS rx=', 'daemon started'))
                     checks['car_gps']=all(x in status for x in ('mode=fallback receiver=-1','mode=3D receiver=1 sats=9 fixCode=3','mode=fallback receiver=3','rx=8 accepted=3'))
                     checks['compass']=bool(re.search(r'203=[1-9]\d* .*compass=\d+',status))
                     checks['camera']=all(x in status for x in ('match id=', 'overspeed=1','reason=passed'))

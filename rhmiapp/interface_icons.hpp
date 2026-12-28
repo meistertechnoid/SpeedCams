@@ -13,6 +13,13 @@ enum {
     LimitLast = 55014,
     CameraFirst = 55020,
     CameraLast = 55024,
+    WarningCrosswalk = 55044,
+    WarningRoadSign = 55045,
+    WarningSpeedBump = 55046,
+    WarningBadRoad = 55047,
+    WarningDangerTurn = 55048,
+    WarningDangerIntersection = 55049,
+    WarningOtherDanger = 55050,
     GpsSearch = 55030,
     GpsLost = 55031,
     BaseOk = 55032,
@@ -40,9 +47,9 @@ inline unsigned speedLimit(int limit) {
     return LimitGeneric;
 }
 
-// Icons exist only for the five camera kinds implemented by the application:
-// Stationary, DPS post, Red light/STOP line, Section and Mobile. The average-speed
-// start/end/mid kinds reuse the section icon instead of introducing new assets.
+// Icons exist for the original five camera kinds and the seven OpenSpeedcam
+// hazard categories added for the 21.12.2026 database. Average-speed
+// start/end/mid reuse the section icon.
 inline unsigned cameraType(int type) {
     using namespace nbt::cameras;
     switch (type) {
@@ -54,6 +61,13 @@ inline unsigned cameraType(int type) {
         case KindPairEnd:
         case KindPairMid: return CameraFirst + 3;
         case KindMobile: return CameraFirst + 4;
+        case KindDangerCrosswalk: return WarningCrosswalk;
+        case KindRoadSign: return WarningRoadSign;
+        case KindSpeedBump: return WarningSpeedBump;
+        case KindBadRoad: return WarningBadRoad;
+        case KindDangerTurn: return WarningDangerTurn;
+        case KindDangerIntersection: return WarningDangerIntersection;
+        case KindOtherDanger: return WarningOtherDanger;
         default: return 0u;
     }
 }

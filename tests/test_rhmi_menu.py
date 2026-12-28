@@ -47,15 +47,16 @@ def handlers_from_source():
     pref_actions = nums('prefSetActions')
     display_sets = [(int(a), int(b)) for a, b in re.findall(r'displaySet<(\d+),(\d+)>', raw('displaySets'))]
     display_actions = nums('displaySetActions')
-    assert options == list(range(1, 11)) + [17, 18], options
-    assert output_actions == [801 + i for i in range(10)] + [840, 842], output_actions
+    assert options == list(range(1, 11)) + [17, 18, 19, 20], options
+    assert output_actions == [801 + i for i in range(10)] + [840, 842, 843, 844], output_actions
     assert changes == [0, 4, 5], changes
     assert callback_actions == [300, 304, 305], callback_actions
     assert pref_sets == [(1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2),
                          (6, 0), (6, 1), (6, 2), (6, 3)], pref_sets
-    assert filters == ['0', '1', '2', '3', '4', '5'], filters
+    assert filters == [str(i) for i in range(13)], filters
     assert pref_actions == [1400, 1401, 1402, 1403, 1404, 1405,
                             1406, 1438, 1439, 1440, 1441, 1407,
+                            1442, 1443, 1444, 1445, 1446, 1447, 1448,
                             1408, 1409, 1410, 1411], pref_actions
     assert display_sets == ([(0, v) for v in range(3)] + [(11, v) for v in range(3)] +
                             [(12, v) for v in range(3)]), display_sets
@@ -68,7 +69,7 @@ def handlers_from_source():
     if 'appStart' in src:
         assert 'addHandler(836,start)' in src or 'addHandler(836, start)' in src
         handlers.add(836)
-    for action, name in ((837, 'dbAdd'), (838, 'dbUpdate'), (839, 'dbDelete')):
+    for action, name in ((837, 'dbBuiltin'), (838, 'dbUpdate'), (839, 'dbDelete')):
         if name in src:
             assert re.search(r'addHandler\(%d\s*,\s*\w+\)' % action, src), action
             handlers.add(action)
@@ -120,15 +121,15 @@ def check_localized_texts(build):
             assert '1343=Запустить приложение' in ru
             assert '1343=Start application' in en
             assert '1343=App starten' in de
-            assert '1344=Добавить файл камер' in ru
-            assert '1344=Add camera file' in en
-            assert '1344=Kamera-Datei hinzufugen' in de
-            assert '1345=Обновить файл камер' in ru
-            assert '1345=Update camera file' in en
-            assert '1345=Kamera-Datei aktualisieren' in de
-            assert '1346=Удалить файл камер' in ru
-            assert '1346=Delete camera file' in en
-            assert '1346=Kamera-Datei loschen' in de
+            assert '1344=Вернуть встроенную базу' in ru
+            assert '1344=Use built-in database' in en
+            assert '1344=Eingebaute Datenbank' in de
+            assert '1345=Загрузить с USB' in ru
+            assert '1345=Load from USB' in en
+            assert '1345=Von USB laden' in de
+            assert '1346=Удалить базу' in ru
+            assert '1346=Delete database' in en
+            assert '1346=Datenbank löschen' in de
             assert '1350=Дистанция   Вкл.' in ru
             assert '1350=Distance   On' in en
             assert '1350=Entfernung   Ein' in de
@@ -149,14 +150,22 @@ def check_localized_texts(build):
             assert '532=Durchschnitt' in de
             assert '533=Polizeiposten' in de and '536=Mobil / Stativ' in de
             assert '530=' not in ru and '530=' not in en and '530=' not in de
-            assert '1360=Прокрутка типа   Выкл.' in ru
-            assert '1361=Прокрутка типа   Вкл.' in ru
-            assert '1360=Type scroll   Off' in en
-            assert '1361=Type scroll   On' in en
-            assert '1360=Typ-Scrollen   Aus' in de
-            assert '1361=Typ-Scrollen   Ein' in de
-            assert '1002=Режим   Приоритет' in ru
-            assert '1002=Mode   Priority' in en
+            assert '1360=Прокрутка типа 6WB   Выкл.' in ru
+            assert '1361=Прокрутка типа 6WB   Вкл.' in ru
+            assert '1360=6WB type scroll   Off' in en
+            assert '1361=6WB type scroll   On' in en
+            assert '1360=6WB-Typ-Scrollen   Aus' in de
+            assert '1361=6WB-Typ-Scrollen   Ein' in de
+            assert '1002=Режим 6WB   Приоритет' in ru
+            assert '1002=6WB mode   Priority' in en
+            assert '1369=Тип приборки   Авто' in ru
+            assert '1372=Тип приборки   Выкл.' in ru
+            assert '1373=Проекция HUD   Авто' in ru
+            assert '1376=Проекция HUD   Выкл.' in ru
+            assert '1369=Cluster   Auto' in en
+            assert '1376=HUD projection   Off' in en
+            assert '1369=Kombi   Auto' in de
+            assert '1376=HUD-Projektion   Aus' in de
 
 
 def allowed_images(build):
@@ -330,35 +339,71 @@ def main():
     assert db_labels.get(918) == 225 and db_labels.get(919) == 226, db_labels
     for mid in range(223, 227):
         assert mid in models and models[mid].tag == 'raDataModel', 'missing DB data model %d' % mid
-    assert 'dbAdd' in menu_src and 'dbUpdate' in menu_src and 'dbDelete' in menu_src
+    assert 'dbBuiltin' in menu_src and 'dbUpdate' in menu_src and 'dbDelete' in menu_src
     assert 'dbStatusText' in menu_src and 'db_command.hpp' in menu_src
-    assert 'cameras.txt в корне USB или в папке SpeedCam' in menu_src
-    assert 'копирует файл с USB, проверяет парсером' in menu_src
-    assert 'При ошибке старая база сохраняется' in menu_src
+    # Clear database update UI: active source, USB file, stages, confirmation and newer-by-date rule.
+    for text in ('dbBusy', 'dbConfirmDelete', 'dbProgressText', 'dbFormatSize', 'dbDateOrUnknown',
+                 'dbUsbFound', 'dbUsbSize', 'DB_STAGE_COPY', 'DB_STAGE_VALIDATE',
+                 'USB: cameras.txt не найден', 'Копирование файла: %u %%',
+                 'Нажмите «Удалить базу» ещё раз для подтверждения',
+                 'Выбирается более свежая база по дате', 'Готово: активна база %u камер · %s',
+                 'При ошибке старая база сохраняется'):
+        assert text in menu_src, 'menu.hpp missing database UI text/field: ' + text
+    assert 'DB_ACTION_BUILTIN' in menu_src and 'DB_ACTION_UPDATE' in menu_src
+    assert 'line(223,dbStatus)' in menu_src and 'line(224,usb)' in menu_src
     # 6WB adaptive layout settings: mode + separate type/distance toggles.
     sixwb_buttons = {int(c.get('action')): int(c.get('model')) for c in states[14].find('components')
                      if c.tag == 'button'}
     assert sixwb_buttons.get(840) == 741, sixwb_buttons
     assert sixwb_buttons.get(842) == 743, sixwb_buttons
+    assert sixwb_buttons.get(843) == 744, sixwb_buttons
+    assert sixwb_buttons.get(844) == 745, sixwb_buttons
     assert models[741].tag == 'textIdModel' and int(models[741].get('textId')) == 1350
     assert models[743].tag == 'textIdModel' and int(models[743].get('textId')) == 1360
+    assert models[744].tag == 'textIdModel' and int(models[744].get('textId')) == 1369
+    assert models[745].tag == 'textIdModel' and int(models[745].get('textId')) == 1376
+    assert models[228].tag == 'raDataModel'
     assert 742 not in models and 841 not in actions
+    state14 = states[14]
+    assert state14.find("components/button[@id='615']").get('action') == '843'
+    assert state14.find("components/button[@id='616']").get('action') == '844'
+    assert state14.find("components/label[@id='617']").get('model') == '228'
     assert 'optionControl' in menu_src and 'displaySet' in menu_src
     assert 'DistanceOff' in menu_src and 'TypeScroll' in menu_src and 'cwbMode' in menu_src
+    assert 'hud_status.hpp' in menu_src and 'syncDisplayRows' in menu_src and 'syncHudStatusLine' in menu_src
+    assert 'setProperty(615,3' in menu_src and 'setProperty(616,3' in menu_src and 'setProperty(617,3' in menu_src
+    # Filter rows follow the active database's FilterBit mask (and rebuild on update).
+    row_match = re.search(r'static const unsigned rows\[13\]=\{([^}]*)\}', menu_src)
+    assert row_match, 'syncFilterRows row table missing'
+    row_ids = [int(x) for x in re.findall(r'\d+', row_match.group(1))]
+    assert row_ids == [2006, 2038, 2039, 2040, 2041, 2007,
+                       2042, 2043, 2044, 2045, 2046, 2047, 2048], row_ids
+    assert 'syncFilterRows' in menu_src and 'dbTypeMask' in menu_src
+    assert 'gpsModeText' in menu_src and 'navSourceText' in menu_src and 'navAccepted' in menu_src
+    assert menu_src.count('syncFilterRows();') >= 2
+    gps_src = (ROOT / 'rhmiapp/gps.hpp').read_text('utf8')
+    assert 'dbTypeMask' in gps_src and '0x53430709' in gps_src
+    assert '1369+output.v[display::ClusterType]' in menu_src
+    assert '1373+output.v[display::ProjectionProfile]' in menu_src
+    assert 'panel off ignored' in menu_src
     # Radio/checkbox settings: distance/threshold/volume/filter and display choices.
     radio_actions = {int(c.get('action')): int(c.get('model')) for st in states.values()
                      for c in st.find('components') if c.tag == 'radiobutton'}
     check_actions = {int(c.get('action')): int(c.get('model')) for st in states.values()
                      for c in st.find('components') if c.tag == 'checkbox'}
+    new_check_actions = {1442: 3146, 1443: 3148, 1444: 3150, 1445: 3152,
+                         1446: 3154, 1447: 3156, 1448: 3158}
     assert check_actions == {1406: 3106, 1438: 3138, 1439: 3139,
-                             1440: 3140, 1441: 3141, 1407: 3107}, check_actions
+                             1440: 3140, 1441: 3141, 1407: 3107, **new_check_actions}, check_actions
     expected_radio_actions = (set(range(1400, 1421)) | set(range(1438, 1442))) - set(check_actions)
     assert set(radio_actions) == expected_radio_actions, sorted(radio_actions)
-    expected_bool_models = (set(range(3100, 3121)) | set(range(3138, 3142))) - set(check_actions.values())
+    expected_bool_models = (set(range(3100, 3121)) | set(range(3138, 3142)) |
+                            set(new_check_actions.values())) - set(check_actions.values())
     assert set(radio_actions.values()) == expected_bool_models, sorted(radio_actions.values())
     radio_texts = {int(c.get('textModel')) for st in states.values()
                    for c in st.find('components') if c.tag in ('radiobutton', 'checkbox')}
-    expected_radio_texts = set(range(3060, 3081)) | set(range(3142, 3146))
+    new_text_models = {3147, 3149, 3151, 3153, 3155, 3157, 3159}
+    expected_radio_texts = set(range(3060, 3081)) | set(range(3142, 3146)) | new_text_models
     assert radio_texts == expected_radio_texts, sorted(radio_texts)
     for mid in sorted(expected_radio_texts):
         assert models[mid].tag == 'textIdModel', 'missing radio text model %d' % mid
@@ -366,6 +411,10 @@ def main():
         assert models[mid].tag == 'raBoolModel', 'missing bool model %d' % mid
     for mid in range(3138, 3142):
         assert models[mid].tag == 'raBoolModel', 'missing bool model %d' % mid
+    for mid in sorted(new_check_actions.values()):
+        assert models[mid].tag == 'raBoolModel', 'missing new bool model %d' % mid
+    for mid, tid in zip(sorted(new_text_models), range(1362, 1369)):
+        assert int(models[mid].get('textId')) == tid, (mid, tid)
     for mid in range(3121, 3138):
         assert mid not in models, 'removed test bool model %d' % mid
     for mid in range(3081, 3098):
@@ -398,6 +447,15 @@ def main():
     for cid in (951, 930):
         props = {int(p.get('id')): p.get('value') for p in radar_by_id[cid].findall('./properties/property')}
         assert props[9] == '190' and props[10] == '49', (cid, props)
+    # Full-width settings: RHMI property 24=3 (HMISTATE_TABLETYPE) converts a state
+    # to wideHmiState / LT_State_A4A_Wide. The root menu and all settings pages
+    # use it; the custom radar view 11 keeps the normal template and its 638x452
+    # background.
+    def state_props(sid):
+        return {int(p.get('id')): p.get('value') for p in states[sid].findall('./properties/property')}
+    wide_states = {sid for sid in states if state_props(sid).get(24) == '3'}
+    assert wide_states == {10, 12, 13, 14, 15, 16, 17, 18, 50}, sorted(wide_states)
+    assert 24 not in state_props(11), state_props(11)
     print('test_rhmi_menu: XML, handlers and texts agree (%d actions, %d models, %d states)' %
           (len(actions), len(models), len(states)))
     return 0

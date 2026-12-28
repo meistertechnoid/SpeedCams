@@ -7,13 +7,17 @@
 namespace prefs {
 static const unsigned defaults=2u<<4;
 static unsigned bits=defaults;
-static unsigned filterMaskValue=0x3Fu;   // six camera-filter checkboxes, all checked
+// Original six camera-filter checkboxes stay enabled; the seven new hazard
+// filter checkboxes (bits 6..12) are off by default.
+static unsigned filterMaskValue=0x3Fu;
+static const unsigned filterMaskLimit=1u<<13;
 static const int thresholds[]={1,10,20};
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static const unsigned sizes[]={2,3,3,4,2,2,4};
 
 // Camera filter bits: stationary, DPS post, red light/STOP, section/paired,
-// mobile/tripod, average speed (41/42/43). All six set means all cameras.
+// mobile/tripod, average speed (41/42/43), then the seven OpenSpeedcam hazard
+// categories. The old six-bit mask remains valid; new bits default to zero.
 static unsigned legacyMaskFromValue(unsigned value) {
     switch(value&3u) {
         case 0: return 0x3Fu;                  // old "all cameras"
@@ -23,12 +27,11 @@ static unsigned legacyMaskFromValue(unsigned value) {
     }
 }
 static unsigned legacyValueFromMask(unsigned mask) {
-    mask&=0x3Fu;
     if(mask==0x3Fu) return 0;
     if(mask==(1u<<0)) return 1;
     if(mask==((1u<<3)|(1u<<5))) return 2;
     if(mask==0u) return 3;
-    return 0;                                  // older binaries fall back to all cameras
+    return 0;                                  // custom/new masks: older binaries fall back to all cameras
 }
 static const char file[]="/var/opt/SpeedCam/options";
 static const char ram[]="/dev/shmem/SpeedCam.options";
@@ -66,7 +69,7 @@ static void load() {
         if(valid) {
             unsigned fileMask=0;
             char tag[4]={0};
-            if (version==2 && fscanf(f," %3s %u",tag,&fileMask)==2 && !strcmp(tag,"F") && fileMask<64u) {
+            if (version==2 && fscanf(f," %3s %u",tag,&fileMask)==2 && !strcmp(tag,"F") && fileMask<filterMaskLimit) {
                 mask=fileMask;
             } else {
                 mask=legacyMaskFromValue((v>>6)&3u);
@@ -126,7 +129,7 @@ static void cycle(unsigned i) {
     set(i,value);
 }
 static void setFilterMask(unsigned mask) {
-    mask&=0x3Fu;
+    mask&=filterMaskLimit-1u;
     unsigned v;
     pthread_mutex_lock(&lock);
     if (filterMaskValue==mask) { pthread_mutex_unlock(&lock); return; }
@@ -138,6 +141,6 @@ static void setFilterMask(unsigned mask) {
     scdiag::log("filter mask=%u ram=%d",mask,temporary);
 }
 static void toggleFilter(unsigned bit) {
-    if (bit<6) setFilterMask(filterMask() ^ (1u<<bit));
+    if (bit<13) setFilterMask(filterMask() ^ (1u<<bit));
 }
 }

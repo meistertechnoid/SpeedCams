@@ -1,0 +1,170 @@
+#!/bin/sh
+# SpeedCam @VERSION@ - update, check and rollback for SpeedCam files only.
+# Never touches stock NBT/HMI files or nbt-aad. Settings in /var/opt/SpeedCam stay as-is.
+set -eu
+
+VERSION=@VERSION@
+SRC=$(cd "$(dirname "$0")" && pwd)
+
+if [ -n "${SPEEDCAM_TESTROOT:-}" ]; then
+    TEST=1
+    P="$SPEEDCAM_TESTROOT/opt/hmi/ID5/data/ro/Plugins/SpeedCam"
+    D="$SPEEDCAM_TESTROOT/opt/speedcam"
+    B="$SPEEDCAM_TESTROOT/opt/speedcam-backup/@BACKUP@"
+else
+    TEST=0
+    P=/opt/hmi/ID5/data/ro/Plugins/SpeedCam
+    D=/opt/speedcam
+    B=/opt/speedcam-backup/@BACKUP@
+fi
+FS=/fs/sda0
+PLUGIN_FILES='SpeedCam.xml SpeedCam.manifest SpeedCam.pba SpeedCam_ALL_Images.zip SpeedCam_ALL_Texts.zip libSpeedCam.so'
+ROOT_FILES='nbt-speedcamsd cameras.txt bell.wav'
+
+fail() { echo "STOP: $*" >&2; exit 1; }
+
+verify() {
+    [ -f "$1" ] || fail "missing file $1"
+    line=$(cksum < "$1") || fail "cannot read $1"
+    set -- "$1" "$2" "$3" $line
+    [ "$4" = "$2" ] && [ "$5" = "$3" ] || fail "cksum $1: got $line, expected $2 $3"
+}
+
+check_tree() {
+    base=$1
+@CHECKS_TREE@
+}
+
+check_installed() {
+@CHECKS_INSTALLED@
+}
+
+check_paths() {
+    [ -d "$P" ] || fail "missing $P"
+    [ -f "$P/SpeedCam.manifest" ] || fail "missing $P/SpeedCam.manifest"
+    [ -f "$P/libSpeedCam.so" ] || fail "missing $P/libSpeedCam.so"
+    [ -d "$D" ] || fail "missing $D"
+    [ -f "$D/nbt-speedcamsd" ] || fail "missing $D/nbt-speedcamsd"
+    [ -f "$D/cameras.txt" ] || fail "missing $D/cameras.txt"
+}
+
+check_payload() {
+    check_tree "$SRC"
+    if [ "$TEST" = 0 ]; then
+        "$SRC/nbt-speedcamsd" --check "$SRC/cameras.txt" >/dev/null ||
+            fail "parser check failed: $SRC/cameras.txt"
+    fi
+}
+
+if [ "$TEST" = 0 ]; then
+    [ "$(uname -s)" = QNX ] || fail "run this script on the NBT (QNX)"
+    [ "$(id -u)" = 0 ] || fail "root is required"
+fi
+
+ACTION=${1:-}
+[ "$#" -le 1 ] || fail "use a single action: check, install or rollback"
+case "$ACTION" in check|install|rollback) ;; *) fail "use: check, install or rollback" ;; esac
+
+rw=0
+mount_uw() {
+    if [ "$TEST" = 0 ]; then
+        mount -uw "$FS" || fail "mount -uw $FS failed"
+        rw=1
+    fi
+}
+sync_disk() {
+    if [ "$TEST" = 0 ]; then sync; fi
+}
+finish() {
+    rc=$?
+    trap - 0 1 2 15
+    set +e
+    if [ "$rw" = 1 ]; then
+        sync
+        mount -ur "$FS" || { echo "STOP: mount -ur $FS failed; check mount" >&2; rc=1; }
+    fi
+    exit "$rc"
+}
+trap finish 0
+trap 'exit 1' 1 2 15
+
+if [ "$ACTION" = check ]; then
+    check_paths
+    [ ! -e "$B" ] || fail "backup directory already exists: $B"
+    check_payload
+    echo "OK: payload @VERSION@ and current installation verified; run: $0 install"
+    exit 0
+fi
+
+if [ "$ACTION" = install ]; then
+    check_paths
+    [ ! -e "$B" ] || fail "backup directory already exists: $B (rename/remove it first)"
+    check_payload
+    mount_uw
+    mkdir -p "${B%/*}"
+    mkdir "$B"
+    mkdir "$B/previous" "$B/new" "$B/new/plugin"
+    for f in $PLUGIN_FILES; do
+        cp -p "$P/$f" "$B/previous/$f" || fail "backup failed: $P/$f"
+        cp "$SRC/plugin/$f" "$B/new/plugin/$f" || fail "stage failed: $f"
+    done
+    cp -p "$D/nbt-speedcamsd" "$B/previous/nbt-speedcamsd" || fail "backup failed: nbt-speedcamsd"
+    cp -p "$D/cameras.txt" "$B/previous/cameras.txt" || fail "backup failed: cameras.txt"
+    if [ -f "$D/bell.wav" ]; then
+        cp -p "$D/bell.wav" "$B/previous/bell.wav" || fail "backup failed: bell.wav"
+    else
+        : > "$B/previous/bell.wav.absent"
+    fi
+    sync_disk
+    cp "$SRC/nbt-speedcamsd" "$B/new/nbt-speedcamsd" || fail "stage failed: nbt-speedcamsd"
+    cp "$SRC/cameras.txt" "$B/new/cameras.txt" || fail "stage failed: cameras.txt"
+    cp "$SRC/bell.wav" "$B/new/bell.wav" || fail "stage failed: bell.wav"
+    chmod 644 "$B/new/"* "$B/new/plugin/"*
+    chmod 755 "$B/new/nbt-speedcamsd" "$B/new/plugin/libSpeedCam.so"
+    check_tree "$B/new"
+    if [ "$TEST" = 0 ]; then
+        "$B/new/nbt-speedcamsd" --check "$B/new/cameras.txt" >/dev/null ||
+            fail "parser check failed: $B/new/cameras.txt"
+    fi
+    for f in $PLUGIN_FILES; do
+        cp -p "$B/new/plugin/$f" "$B/restore-$f" || fail "copy failed: $P/$f"
+        mv -f "$B/restore-$f" "$P/$f" || fail "replace failed: $P/$f"
+    done
+    for f in $ROOT_FILES; do
+        cp -p "$B/new/$f" "$B/restore-$f" || fail "copy failed: $D/$f"
+        mv -f "$B/restore-$f" "$D/$f" || fail "replace failed: $D/$f"
+    done
+    check_installed
+    sync_disk
+    echo "OK: SpeedCam $VERSION installed; backup: $B/previous"
+    echo "Restart the NBT and check /dev/shmem/SpeedCam.log"
+    exit 0
+fi
+
+# rollback
+[ -d "$B/previous" ] || fail "missing backup directory: $B/previous"
+for f in $PLUGIN_FILES; do
+    [ -f "$B/previous/$f" ] || fail "missing backup file: $B/previous/$f"
+done
+[ -f "$B/previous/nbt-speedcamsd" ] || fail "missing backup file: $B/previous/nbt-speedcamsd"
+[ -f "$B/previous/cameras.txt" ] || fail "missing backup file: $B/previous/cameras.txt"
+[ -f "$B/previous/bell.wav" ] || [ -f "$B/previous/bell.wav.absent" ] ||
+    fail "missing backup bell.wav or bell.wav.absent"
+mount_uw
+for f in $PLUGIN_FILES; do
+    cp -p "$B/previous/$f" "$B/restore-$f" || fail "restore copy failed: $f"
+    mv -f "$B/restore-$f" "$P/$f" || fail "restore failed: $P/$f"
+done
+for f in nbt-speedcamsd cameras.txt; do
+    cp -p "$B/previous/$f" "$B/restore-$f" || fail "restore copy failed: $f"
+    mv -f "$B/restore-$f" "$D/$f" || fail "restore failed: $D/$f"
+done
+if [ -f "$B/previous/bell.wav" ]; then
+    cp -p "$B/previous/bell.wav" "$B/restore-bell.wav" || fail "restore copy failed: bell.wav"
+    mv -f "$B/restore-bell.wav" "$D/bell.wav" || fail "restore failed: $D/bell.wav"
+else
+    rm -f "$D/bell.wav"
+fi
+sync_disk
+echo "OK: SpeedCam rolled back to previous files; settings in /var/opt/SpeedCam were not changed"
+echo "Restart the NBT and check /dev/shmem/SpeedCam.log"

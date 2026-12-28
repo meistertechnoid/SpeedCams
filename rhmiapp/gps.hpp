@@ -12,6 +12,10 @@ struct Sample {
     unsigned packets,accepted,linkUp;
     unsigned statusPackets,headingPackets,badData,statusStamp,headingStamp;
     int mode,haveStatus,haveHeading,sats,receiver,compass,fixCode,hdop,rawHdop;
+    // Secondary navigation position diagnostics (never carries coordinates).
+    // Masks: bit0=0x243, bit1=0x20B, bit2=0x202. navUsed: 0=none, 1..3=source.
+    unsigned navPackets,navBad,navSeen,navDecoded,navValid;
+    unsigned navUsed,navAccepted,navReject;
     unsigned test,blocked;
     // Diagnostics shared by the daemon and the RHMI plugin (never coordinates).
     unsigned rejectStamp,rejectHdop,rejectFix,rejectReason;
@@ -34,6 +38,11 @@ struct Sample {
     unsigned soundState, soundStamp, soundWrites, soundMs, soundEvent, soundVolume;
     // Camera database management state (source and last add/update/delete operation).
     unsigned dbSource, dbOp, dbOpStamp, dbOpResult;
+    unsigned dbStage, dbProgress;
+    // Filter checkbox groups actually present in the active database (FilterBit mask).
+    unsigned dbTypeMask;
+    unsigned dbUsbFound, dbUsbSize;
+    char dbUsbDate[40];
     unsigned daemonPid;
     unsigned check;
 };
@@ -57,7 +66,16 @@ enum DbAction {
     DB_ACTION_NONE = 0,
     DB_ACTION_ADD = 1,
     DB_ACTION_UPDATE = 2,
-    DB_ACTION_DELETE = 3
+    DB_ACTION_DELETE = 3,
+    DB_ACTION_BUILTIN = 4
+};
+enum DbStage {
+    DB_STAGE_IDLE = 0,
+    DB_STAGE_SCAN = 1,
+    DB_STAGE_COPY = 2,
+    DB_STAGE_VALIDATE = 3,
+    DB_STAGE_APPLY = 4,
+    DB_STAGE_DELETE = 5
 };
 enum DbResult {
     DB_RESULT_NONE = 0,
@@ -76,11 +94,11 @@ inline unsigned checksum(const Sample &s) {
     for(unsigned i=0;i<sizeof(s)-sizeof(s.check);++i) h=(h^p[i])*16777619u;
     return h;
 }
-const unsigned version=0x53430706;
+const unsigned version=0x53430709;
 // Content hash supplied by tools/build/build.py; a local/test build without it
 // still has an explicit, reproducible marker.
 #ifndef SC_BUILD_ID
-#define SC_BUILD_ID "0.7.10-dev"
+#define SC_BUILD_ID "0.7.15-dev"
 #endif
 const char buildId[]=SC_BUILD_ID;
 }

@@ -22,7 +22,22 @@ int main() {
     assert(cameraType(41) == 55023);
     assert(cameraType(42) == 55023);
     assert(cameraType(43) == 55023);
-    // Icons exist only for the five implemented camera kinds.
+    // OpenSpeedcam hazard categories (coarse export codes 100..106).
+    assert(cameraType(7) == 55044);
+    assert(cameraType(200) == 55045);
+    assert(cameraType(64) == 55046);
+    assert(cameraType(62) == 55047);
+    assert(cameraType(201) == 55048);
+    assert(cameraType(202) == 55049);
+    assert(cameraType(203) == 55050);
+    assert(nearbyIcon(7, 0) == 55044 && nearbyIcon(7, 60) == speedLimit(60));
+    assert(nearbyIcon(200, 0) == 55045 && nearbyIcon(64, 0) == 55046);
+    assert(nearbyIcon(62, 0) == 55047 && nearbyIcon(201, 0) == 55048);
+    assert(nearbyIcon(202, 0) == 55049 && nearbyIcon(203, 0) == 55050);
+    assert(showSpeedSign(true, true, false, 7));
+    assert(showSpeedSign(true, true, false, 203));
+    assert(cameraState(true, true, false, false, 203, 12, false) == 55050);
+    // Other catalog kinds still have no dedicated camera icon.
     assert(cameraType(10) == 0 && cameraType(106) == 0 && cameraType(701) == 0);
     assert(cameraType(0) == 0 && cameraType(6) == 0 && cameraType(999) == 0);
     assert(Blank == 55000);

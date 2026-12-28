@@ -65,7 +65,10 @@ static void poll() {
     bool validRead=read && s.check==checksum(s);
     if(!validRead) s=sample;
     now=scdiag::now();
-    alive= s.version==version && now-s.heartbeat<5000;
+    // A full database reload can block the daemon main loop for several seconds
+    // (especially on a slow USB or emulator); keep the service alive through it
+    // so the plugin does not show "service unavailable" or spawn a duplicate.
+    alive= s.version==version && now-s.heartbeat<12000;
     if(!alive && (!lastSpawn || now-lastSpawn>=15000)) {
         lastSpawn=now;
         char owner[24];

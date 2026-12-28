@@ -13,7 +13,9 @@ enum Kind {
     KindRedLight = 3,            // Камера на красный и СТОП-линию
     KindSection = 4,             // Секционная или парная камера
     KindMobile = 5,              // Мобильная засада или тренога
-    KindDangerCrosswalk = 7,     // Опасный пешеходный переход
+    KindDangerCrosswalk = 7,     // Опасный пешеходный переход (OpenSpeedcam 100)
+    KindBadRoad = 62,            // Плохая дорога / неровность (OpenSpeedcam 103)
+    KindSpeedBump = 64,          // Лежачий полицейский / искусственная неровность (OpenSpeedcam 102)
     KindSmart = 10,              // Умная камера с контролем всех ПДД
     KindBusLane = 11,            // Контроль полосы общественного транспорта
     KindRoadside = 12,           // Контроль движения по обочине
@@ -35,7 +37,13 @@ enum Kind {
     KindGiveWay = 702,           // Уступи дорогу
     KindStopSign = 703,          // Знак «СТОП»
     KindTown = 704,              // Начало населённого пункта
-    KindTownEnd = 705            // Конец населённого пункта
+    KindTownEnd = 705,           // Конец населённого пункта
+    // Internal aggregate kinds for coarse OpenSpeedcam export codes 101/104/105/106.
+    // Kept in 0..255 because Camera::type is unsigned char.
+    KindRoadSign = 200,          // Ограничение скорости / населённый пункт (OpenSpeedcam 101)
+    KindDangerTurn = 201,        // Опасный поворот (OpenSpeedcam 104)
+    KindDangerIntersection = 202,// Опасный перекрёсток (OpenSpeedcam 105)
+    KindOtherDanger = 203        // Прочая опасность: ДПС, ж/д, обгон, прочее (OpenSpeedcam 106)
 };
 
 // OpenSpeedcam export codes are not the same as the RadarBase ids above. The mapping is
@@ -50,7 +58,13 @@ inline int kindFromOpenSpeedcam(unsigned code) {
         case 41: return KindPairStart; // Average speed calculation camera (section start)
         case 42: return KindPairEnd;   // Exit camera of the average speed section
         case 43: return KindPairMid;   // Intermediate average-speed control
-        case 106: return KindDpsPost;  // OpenSpeedcam stationary_porst_dps
+        case 100: return KindDangerCrosswalk; // crosswalk + cautiouslychildren
+        case 101: return KindRoadSign;        // speed_limit + begin/end_village
+        case 102: return KindSpeedBump;       // rec_policeman (artificial bump)
+        case 103: return KindBadRoad;         // bad_road
+        case 104: return KindDangerTurn;      // dang_turn (side not exported)
+        case 105: return KindDangerIntersection; // dang_intersection
+        case 106: return KindOtherDanger;     // stationary_porst_dps + railroad_crossing + overtaking_proh + dang_other
         default: return KindUnknown;
     }
 }
@@ -92,7 +106,13 @@ inline const KindInfo* kindTable(unsigned* count = 0) {
         {KindGiveWay, "Уступи дорогу", "Give way", "Vorfahrt gewähren", "Уступи"},
         {KindStopSign, "Знак «СТОП»", "STOP sign", "STOPP-Schild", "СТОП"},
         {KindTown, "Начало населённого пункта", "Town entry", "Ortsanfang", "Н.п."},
-        {KindTownEnd, "Конец населённого пункта", "Town exit", "Ortsende", "Конец н.п."}
+        {KindTownEnd, "Конец населённого пункта", "Town exit", "Ortsende", "Конец н.п."},
+        {KindBadRoad, "Плохая дорога / неровность", "Bad road / bump", "Schlechte Fahrbahn", "Дорога"},
+        {KindSpeedBump, "Лежачий полицейский", "Speed bump", "Fahrbahnschwelle", "Леж. пол."},
+        {KindRoadSign, "Ограничение скорости / населённый пункт", "Speed limit / town sign", "Tempolimit / Ortstafel", "Знак"},
+        {KindDangerTurn, "Опасный поворот", "Dangerous turn", "Gefährliche Kurve", "Поворот"},
+        {KindDangerIntersection, "Опасный перекрёсток", "Dangerous intersection", "Gefährliche Kreuzung", "Перекрёсток"},
+        {KindOtherDanger, "Прочая опасность", "Other road hazard", "Sonstige Gefahr", "Опасность"}
     };
     if (count) *count = (unsigned)(sizeof(table) / sizeof(table[0]));
     return table;
@@ -134,7 +154,8 @@ inline bool kindIsAverageSpeedGroup(int kind) {
     return kind == KindPairStart || kind == KindPairEnd || kind == KindPairMid;
 }
 
-// Six independent camera-filter checkboxes. All bits set means all cameras.
+// Camera/road-warning filter checkboxes. The original six bits stay compatible;
+// the seven new hazard bits are off by default in preferences.
 enum FilterBit {
     FilterStationary = 1u << 0,
     FilterDpsPost    = 1u << 1,
@@ -142,16 +163,34 @@ enum FilterBit {
     FilterSection    = 1u << 3,
     FilterMobile     = 1u << 4,
     FilterAverage    = 1u << 5,
-    FilterAll        = 0x3Fu
+    FilterCrosswalk  = 1u << 6,
+    FilterRoadSign   = 1u << 7,
+    FilterSpeedBump  = 1u << 8,
+    FilterBadRoad    = 1u << 9,
+    FilterDangerTurn = 1u << 10,
+    FilterDangerIntersection = 1u << 11,
+    FilterOtherDanger = 1u << 12,
+    FilterLegacyAll  = 0x3Fu,     // default: original six types only
+    FilterAll        = 0x1FFFu
 };
+inline unsigned filterBitForKind(int kind) {
+    if (kind == KindStationary) return FilterStationary;
+    if (kind == KindDpsPost) return FilterDpsPost;
+    if (kindIsRedLightGroup(kind)) return FilterRedLight;
+    if (kind == KindSection) return FilterSection;
+    if (kind == KindMobile) return FilterMobile;
+    if (kindIsAverageSpeedGroup(kind)) return FilterAverage;
+    if (kind == KindDangerCrosswalk) return FilterCrosswalk;
+    if (kind == KindRoadSign) return FilterRoadSign;
+    if (kind == KindSpeedBump) return FilterSpeedBump;
+    if (kind == KindBadRoad) return FilterBadRoad;
+    if (kind == KindDangerTurn) return FilterDangerTurn;
+    if (kind == KindDangerIntersection) return FilterDangerIntersection;
+    if (kind == KindOtherDanger) return FilterOtherDanger;
+    return 0;
+}
 inline bool kindMatchesFilter(int kind, unsigned mask) {
-    if ((mask & FilterStationary) && kind == KindStationary) return true;
-    if ((mask & FilterDpsPost) && kind == KindDpsPost) return true;
-    if ((mask & FilterRedLight) && kindIsRedLightGroup(kind)) return true;
-    if ((mask & FilterSection) && kind == KindSection) return true;
-    if ((mask & FilterMobile) && kind == KindMobile) return true;
-    if ((mask & FilterAverage) && kindIsAverageSpeedGroup(kind)) return true;
-    return false;
+    return (filterBitForKind(kind) & mask) != 0;
 }
 
 } }

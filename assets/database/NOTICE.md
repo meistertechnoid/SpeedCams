@@ -1,10 +1,8 @@
-# Россия · стационарные камеры · 09.12.2026
+# OpenSpeedcam · 21.12.2026
 
-Данные © OpenStreetMap contributors. https://www.openstreetmap.org/copyright
+Выгрузка OpenSpeedcam от 21.12.2026 16:50 (`IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION // OpenSpeedcam 21-12-2026 16:50`) с данными © OpenStreetMap contributors (https://www.openstreetmap.org/copyright). В файле 208 190 уникальных валидных записей (560 некорректных строк и 254 дубликата пропускаются загрузчиком). База `database/cameras.txt` распространяется по Open Database License 1.0, https://opendatacommons.org/licenses/odbl/1-0/ . Лицензия программы не распространяется на этот набор данных.
 
-Исходный набор ID6-Extended-HUD-main/cameras.txt, highway=speed_camera. Производная база database/cameras.txt распространяется по Open Database License 1.0, https://opendatacommons.org/licenses/odbl/1-0/ . Лицензия программы не распространяется на этот набор данных.
-
-Конвертер tools/database/convert.py меняет порядок координат, назначает последовательные идентификаторы, тип 1 и переводит направление движения в азимут камеры с разворотом на 180°. Отсутствующее направление заменяется режимом любого направления. Код 0 в поле SPEED означает неизвестный лимит. Полнота и точность не гарантированы.
+Типы объектов задаются кодами выгрузки OpenSpeedcam (`TYPE`), часть кодов объединяет несколько типов OpenSpeedcam; сопоставление выполняет `kindFromOpenSpeedcam()` в `rhmiapp/camera_kinds.hpp`. Полнота и точность не гарантированы.
 
 MIT License
 

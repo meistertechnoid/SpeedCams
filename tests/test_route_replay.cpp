@@ -140,8 +140,10 @@ int main() {
     {
         const std::vector<unsigned> fixed = alertSequence(mixed, route, FilterStationary);
         assert(fixed.size() == 1 && fixed[0] == 201);
+        const std::vector<unsigned> other = alertSequence(mixed, route, FilterOtherDanger);
+        assert(other.size() == 1 && other[0] == 202);
         const std::vector<unsigned> dps = alertSequence(mixed, route, FilterDpsPost);
-        assert(dps.size() == 1 && dps[0] == 202);
+        assert(dps.empty());
         const std::vector<unsigned> red = alertSequence(mixed, route, FilterRedLight);
         assert(red.size() == 1 && red[0] == 203);
         const std::vector<unsigned> section = alertSequence(mixed, route, FilterSection);

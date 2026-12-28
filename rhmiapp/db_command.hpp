@@ -13,7 +13,7 @@ inline unsigned checksum(unsigned stamp,unsigned action) {
     return stamp^action^magic;
 }
 inline bool writeRequest(const char* file,unsigned stamp,unsigned action) {
-    if(!file || action<1 || action>3) return false;
+    if(!file || action<1 || action>4) return false;
     Request r={stamp,action,checksum(stamp,action)};
     FILE* f=fopen(file,"wb");
     if(!f) return false;
@@ -26,7 +26,7 @@ inline bool readRequest(const char* file,Request& r) {
     if(!f) return false;
     const bool ok=fread(&r,sizeof(r),1,f)==1;
     if(fclose(f) || !ok) return false;
-    return r.action>=1 && r.action<=3 && r.check==checksum(r.stamp,r.action);
+    return r.action>=1 && r.action<=4 && r.check==checksum(r.stamp,r.action);
 }
 inline bool removeRequest(const char* file) {
     return !file || remove(file)==0;
